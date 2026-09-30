@@ -775,7 +775,7 @@ function lineChart(canvas,cfg){
   const allV=series.flatMap(s=>s.pts.map(p=>p.v));
   let ymin=cfg.ymin!=null?cfg.ymin:Math.min(...allV), ymax=cfg.ymax!=null?cfg.ymax:Math.max(...allV);
   if(ymax-ymin<1e-6){ymax=ymin+1;}
-  const pad=(ymax-ymin)*0.12; ymin-=pad; ymax+=pad;
+  const pad=cfg.noPad?0:(ymax-ymin)*0.12; ymin-=pad; ymax+=pad;
   setupChart(canvas,(ctx,w,h,hi)=>{
     const pl=44,pr=14,pt=12,pb=24,iw=w-pl-pr,ih=h-pt-pb;
     const X=i=>pl+iw*i/(n-1), Y=v=>pt+ih*(1-(v-ymin)/(ymax-ymin));
@@ -959,7 +959,7 @@ function renderPatient(){
     ?`<span class="up">↑ Increased from ${past}%</span> during the previous 90 minutes`
     :`<span style="color:#4ade80;font-weight:700">↓ Decreased from ${past}%</span> during the previous 90 minutes`;
   lineChart($("#riskChart"),{series:[{pts:p.riskHist,color:bc,name:"Sepsis risk",unit:"%",fill:true,width:2.5}],
-    ymin:0,ymax:100,bands:RISK_BANDS,fmtY:v=>Math.round(v)+"%"});
+    ymin:0,ymax:100,noPad:true,bands:RISK_BANDS,fmtY:v=>Math.round(v)+"%"});
   $("#vitalCards").innerHTML=
     vitalCard(p,"hr","Heart Rate","bpm","❤",0)+
     vitalCard(p,"rr","Respiratory Rate","/min","🌬",0)+
@@ -1078,6 +1078,10 @@ function init(){
   });
   let rT;window.addEventListener("resize",()=>{clearTimeout(rT);rT=setTimeout(()=>{if(curView==="patient")renderPatient();else renderTable();},200);});
   renderPipe();renderSources();renderAll();startTimer();
+  // hidden screenshot helper (?shot=patient|alert) — no effect on normal use
+  const qp=new URLSearchParams(location.search).get("shot");
+  if(qp==="patient")openPatient("P-1047");
+  else if(qp==="alert"){const a=alerts.find(x=>x.id===1);if(a)openAlertModal(a);}
 }
 init();
 </script>
