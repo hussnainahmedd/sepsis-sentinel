@@ -286,6 +286,158 @@ footer{text-align:center;color:var(--muted2);font-size:11.5px;padding:20px;lette
   .expl-row .name{width:170px}
 }
 </style>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Sora:wght@600;700;800&display=swap" rel="stylesheet">
+<style>
+/* ================= GLASS DESIGN SYSTEM + TYPOGRAPHY ================= */
+body{
+  font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;
+  font-variant-numeric:tabular-nums;
+  background:
+    radial-gradient(1100px 520px at 12% -4%, rgba(14,165,233,.12), transparent 60%),
+    radial-gradient(1000px 620px at 88% 6%, rgba(59,130,246,.10), transparent 60%),
+    radial-gradient(820px 620px at 50% 115%, rgba(34,197,94,.06), transparent 60%),
+    linear-gradient(180deg,#0a1120 0%,#070c16 100%);
+  background-attachment:fixed;
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+}
+body::before,body::after{content:"";position:fixed;border-radius:50%;filter:blur(130px);pointer-events:none;z-index:0;}
+body::before{width:560px;height:560px;left:-160px;top:-120px;background:rgba(14,165,233,.10);animation:drift1 26s ease-in-out infinite alternate;}
+body::after{width:620px;height:620px;right:-200px;top:22%;background:rgba(99,102,241,.09);animation:drift2 32s ease-in-out infinite alternate;}
+@keyframes drift1{to{transform:translate(70px,50px) scale(1.12);}}
+@keyframes drift2{to{transform:translate(-60px,70px) scale(1.08);}}
+main{position:relative;z-index:1;}
+::selection{background:rgba(56,189,248,.35);}
+:focus-visible{outline:2px solid rgba(56,189,248,.6);outline-offset:2px;}
+
+.brand h1{font-family:'Sora','Inter',sans-serif;font-weight:800;font-size:21px;letter-spacing:3px;}
+.brand p{font-weight:600;letter-spacing:2.2px;}
+.brand .logo{background:linear-gradient(135deg,#38bdf8,#0369a1);
+  box-shadow:0 0 26px rgba(56,189,248,.45),inset 0 1px 0 rgba(255,255,255,.35);}
+
+.topbar{background:rgba(8,14,27,.6);backdrop-filter:blur(22px) saturate(160%);
+  -webkit-backdrop-filter:blur(22px) saturate(160%);border-bottom:1px solid rgba(148,184,226,.14);}
+.pill{background:rgba(20,32,56,.5);border:1px solid rgba(148,184,226,.16);
+  backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);font-weight:500;}
+.clock{background:rgba(20,32,56,.5);border:1px solid rgba(148,184,226,.16);
+  backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);font-weight:600;}
+.proto-badge{background:rgba(234,179,8,.1);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);}
+
+.btn{box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 8px 20px rgba(0,0,0,.35);letter-spacing:.03em;
+  font-family:'Inter',sans-serif;}
+.btn.ghost{background:rgba(30,46,78,.5);border:1px solid rgba(148,184,226,.22);
+  backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);}
+.btn.ghost:hover{border-color:rgba(56,189,248,.6);box-shadow:inset 0 1px 0 rgba(255,255,255,.15),0 0 18px rgba(56,189,248,.25);}
+.btn.demo{box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 8px 26px rgba(249,115,22,.42);}
+.btn.primary{box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 8px 24px rgba(14,165,233,.4);}
+.btn.danger{box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 8px 24px rgba(239,68,68,.4);}
+
+.tab{font-family:'Sora','Inter',sans-serif;font-weight:600;letter-spacing:.05em;}
+.tab.active{background:rgba(24,38,66,.65);border-color:rgba(148,184,226,.2);
+  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+  box-shadow:inset 0 2px 0 var(--accent),0 10px 26px rgba(0,0,0,.32);}
+.tab:hover{background:rgba(24,38,66,.4);}
+
+.card,.status-strip{
+  background:linear-gradient(165deg,rgba(34,51,86,.5),rgba(13,21,38,.62));
+  backdrop-filter:blur(20px) saturate(150%);-webkit-backdrop-filter:blur(20px) saturate(150%);
+  border:1px solid rgba(148,184,226,.16);border-radius:16px;
+  box-shadow:0 16px 44px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.07);
+}
+.card h3{font-weight:700;letter-spacing:.2em;}
+.sum-card{background:linear-gradient(165deg,rgba(34,51,86,.5),rgba(13,21,38,.62));
+  backdrop-filter:blur(20px) saturate(150%);-webkit-backdrop-filter:blur(20px) saturate(150%);
+  border:1px solid rgba(148,184,226,.16);border-radius:16px;
+  box-shadow:0 16px 44px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.07);}
+.sum-card:hover{border-color:rgba(148,184,226,.32);}
+.sum-card .num{font-family:'Sora','Inter',sans-serif;font-size:38px;font-weight:800;letter-spacing:-.02em;}
+
+thead th{letter-spacing:.14em;font-weight:700;border-bottom:1px solid rgba(148,184,226,.16);}
+tbody td{border-bottom:1px solid rgba(148,184,226,.08);}
+tbody tr:hover{background:rgba(56,189,248,.08);}
+tbody tr.critical-row{background:rgba(239,68,68,.1);}
+tbody tr.critical-row:hover{background:rgba(239,68,68,.16);}
+.risk-badge{box-shadow:inset 0 1px 0 rgba(255,255,255,.14);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);}
+.bed{font-family:'Sora','Inter',sans-serif;letter-spacing:.02em;}
+
+.alert-item{background:rgba(22,34,58,.45);border:1px solid rgba(148,184,226,.1);border-left-width:3px;
+  backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-radius:10px;}
+.alert-item:hover{background:rgba(28,44,74,.6);}
+.alert-item.critical{border-left-color:var(--red);} .alert-item.high{border-left-color:var(--orange);}
+.alert-item.moderate{border-left-color:var(--yellow);} .alert-item.info{border-left-color:var(--accent);}
+
+.phead .avatar{box-shadow:inset 0 1px 0 rgba(255,255,255,.3),0 8px 22px rgba(14,165,233,.35);
+  font-family:'Sora','Inter',sans-serif;}
+.big-risk .pct{font-family:'Sora','Inter',sans-serif;font-size:54px;font-weight:800;letter-spacing:-.03em;}
+.big-risk .band{letter-spacing:3px;}
+.vital-card{background:linear-gradient(165deg,rgba(38,58,96,.5),rgba(15,24,42,.6));
+  backdrop-filter:blur(16px) saturate(140%);-webkit-backdrop-filter:blur(16px) saturate(140%);
+  border:1px solid rgba(148,184,226,.16);border-radius:14px;
+  box-shadow:0 10px 30px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.07);}
+.vital-card .val{font-family:'Sora','Inter',sans-serif;font-weight:800;letter-spacing:-.01em;}
+.vital-card .lbl{font-weight:700;}
+.chart-card h4{font-weight:700;}
+.expl-row .bar{background:rgba(8,15,30,.72);border:1px solid rgba(148,184,226,.12);}
+.expl-row .bar i{box-shadow:0 0 14px rgba(56,189,248,.3);}
+.expl-row .name b{font-weight:600;}
+.disclaimer{background:rgba(56,189,248,.07);border:1px solid rgba(56,189,248,.28);
+  backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);}
+.proto-banner{backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);}
+
+.modal{background:rgba(13,21,38,.74);backdrop-filter:blur(30px) saturate(160%);
+  -webkit-backdrop-filter:blur(30px) saturate(160%);
+  border:1px solid rgba(239,68,68,.45);border-radius:20px;
+  box-shadow:0 30px 90px rgba(0,0,0,.55),0 0 60px rgba(239,68,68,.18),inset 0 1px 0 rgba(255,255,255,.08);}
+.m-head{box-shadow:inset 0 1px 0 rgba(255,255,255,.2);}
+.m-head h2{font-family:'Sora','Inter',sans-serif;letter-spacing:2px;}
+.m-risk-box{background:rgba(8,15,30,.6);border:1px solid rgba(148,184,226,.16);
+  backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);}
+.m-risk-box .v{font-family:'Sora','Inter',sans-serif;letter-spacing:-.02em;}
+.m-rec{background:rgba(239,68,68,.09);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);}
+
+.pipe-node{background:linear-gradient(165deg,rgba(34,51,86,.5),rgba(13,21,38,.62));
+  backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+  border:1px solid rgba(148,184,226,.16);
+  box-shadow:0 10px 30px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.06);}
+.pipe-node b{font-family:'Sora','Inter',sans-serif;letter-spacing:.02em;}
+.pipe-node.hl{border-color:rgba(56,189,248,.5);box-shadow:0 0 26px rgba(56,189,248,.18),inset 0 1px 0 rgba(255,255,255,.08);}
+.src{background:linear-gradient(165deg,rgba(34,51,86,.5),rgba(13,21,38,.62));
+  backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+  border:1px solid rgba(148,184,226,.16);
+  box-shadow:0 10px 30px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.06);}
+
+.fbtn{background:rgba(20,32,56,.5);border:1px solid rgba(148,184,226,.18);
+  backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);}
+.fbtn.active{background:rgba(56,189,248,.14);border-color:rgba(56,189,248,.55);
+  box-shadow:0 0 16px rgba(56,189,248,.2),inset 0 1px 0 rgba(255,255,255,.1);}
+.search{background:rgba(8,15,30,.6);border:1px solid rgba(148,184,226,.2);
+  backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);}
+.search:focus{border-color:rgba(56,189,248,.7);box-shadow:0 0 0 3px rgba(56,189,248,.15);}
+
+.toast{background:rgba(22,34,58,.88);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+  box-shadow:0 14px 40px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.08);}
+#chartTip{background:rgba(10,17,32,.94);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+  box-shadow:0 12px 32px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.08);}
+footer{color:#7d8fb0;}
+::-webkit-scrollbar-thumb{background:rgba(60,85,130,.8);}
+
+/* ============ HAND-DRAWN-feel ICONOGRAPHY (no emoji) ============ */
+.vital-card .lbl{display:flex;align-items:center;gap:9px;}
+.vico{display:inline-flex;width:26px;height:26px;flex:none;border-radius:8px;align-items:center;justify-content:center;
+  background:rgba(56,189,248,.1);border:1px solid rgba(56,189,248,.22);color:#7dd3fc;}
+.chart-card h4{display:flex;align-items:center;gap:9px;}
+.chart-card h4 svg{color:#7dd3fc;flex:none;}
+.pipe-node .ic{color:#7dd3fc;}
+.src .sic{width:40px;height:40px;flex:none;border-radius:11px;background:rgba(56,189,248,.1);
+  border:1px solid rgba(56,189,248,.25);display:flex;align-items:center;justify-content:center;color:#7dd3fc;}
+.m-sec li svg{flex:none;color:#9db4d8;}
+.m-head .warn{width:52px;height:52px;flex:none;border-radius:14px;background:rgba(255,255,255,.14);
+  border:1px solid rgba(255,255,255,.25);display:flex;align-items:center;justify-content:center;color:#fff;font-size:0;}
+.about-conf{display:flex;align-items:center;gap:10px;}
+.about-conf svg{color:#7dd3fc;flex:none;}
+footer svg{vertical-align:-2px;color:#7dd3fc;}
+</style>
 </head>
 <body>
 
@@ -420,11 +572,11 @@ footer{text-align:center;color:var(--muted2);font-size:11.5px;padding:20px;lette
     <div class="vitals5" id="vitalCards"></div>
 
     <div class="charts-grid">
-      <div class="card chart-card"><h4>❤ Heart Rate <span class="unit">bpm</span></h4><canvas class="chart sm" id="ch-hr"></canvas></div>
-      <div class="card chart-card"><h4>🌬 Respiratory Rate <span class="unit">/min</span></h4><canvas class="chart sm" id="ch-rr"></canvas></div>
-      <div class="card chart-card"><h4>🩸 Blood Pressure <span class="unit">mmHg (sys / dia)</span></h4><canvas class="chart sm" id="ch-bp"></canvas></div>
-      <div class="card chart-card"><h4>💧 SpO₂ <span class="unit">%</span></h4><canvas class="chart sm" id="ch-spo2"></canvas></div>
-      <div class="card chart-card" style="grid-column:1/-1"><h4>🌡 Temperature <span class="unit">°C</span></h4><canvas class="chart sm" id="ch-temp"></canvas></div>
+      <div class="card chart-card"><h4 data-ic="heart">Heart Rate <span class="unit">bpm</span></h4><canvas class="chart sm" id="ch-hr"></canvas></div>
+      <div class="card chart-card"><h4 data-ic="wind">Respiratory Rate <span class="unit">/min</span></h4><canvas class="chart sm" id="ch-rr"></canvas></div>
+      <div class="card chart-card"><h4 data-ic="droplet">Blood Pressure <span class="unit">mmHg (sys / dia)</span></h4><canvas class="chart sm" id="ch-bp"></canvas></div>
+      <div class="card chart-card"><h4 data-ic="activity">SpO₂ <span class="unit">%</span></h4><canvas class="chart sm" id="ch-spo2"></canvas></div>
+      <div class="card chart-card" style="grid-column:1/-1"><h4 data-ic="thermo">Temperature <span class="unit">°C</span></h4><canvas class="chart sm" id="ch-temp"></canvas></div>
     </div>
 
     <div class="card">
@@ -466,7 +618,7 @@ footer{text-align:center;color:var(--muted2);font-size:11.5px;padding:20px;lette
     <div class="about-grid">
       <div class="card">
         <h3>About <span class="accent">SEPSIS SENTINEL</span></h3>
-        <p style="background:rgba(56,189,248,.07);border:1px solid rgba(56,189,248,.25);border-radius:10px;padding:10px 14px">🎤 Presented at <b>Future Innovators Conference 2026</b> · Move &amp; Pick · Centaurus Hall, Islamabad</p>
+        <p class="about-conf" style="background:rgba(56,189,248,.07);border:1px solid rgba(56,189,248,.25);border-radius:10px;padding:10px 14px"><span data-ic="mic" data-ics="15"></span><span>Presented at <b>Future Innovators Conference 2026</b> · Move &amp; Pick · Centaurus Hall, Islamabad</span></p>
         <p>SEPSIS SENTINEL continuously analyzes patient physiological and clinical data to identify patterns
         associated with elevated risk of sepsis-related deterioration. It is designed to integrate with existing
         hospital infrastructure and provide explainable early warnings to clinical teams.</p>
@@ -501,7 +653,7 @@ footer{text-align:center;color:var(--muted2);font-size:11.5px;padding:20px;lette
 <div id="alertModal" class="modal-overlay hidden">
   <div class="modal">
     <div class="m-head">
-      <div class="warn">⚠️</div>
+      <div class="warn" data-ic="alert" data-ics="26"></div>
       <div><h2>CRITICAL DETERIORATION ALERT</h2><p id="mTime">—</p></div>
     </div>
     <div class="m-body">
@@ -514,9 +666,9 @@ footer{text-align:center;color:var(--muted2);font-size:11.5px;padding:20px;lette
       <div class="m-sec"><h4>Key changes</h4><ul id="mChanges"></ul></div>
       <div class="m-rec">“Immediate clinical reassessment recommended.”</div>
       <div class="m-sec"><h4>Alert automatically sent to</h4><ul>
-        <li>👨‍⚕️ Dr. A. Khan — ICU Physician</li>
-        <li>🏥 ICU Nursing Station</li>
-        <li>🖥️ Critical Care Dashboard</li>
+        <li data-ic="user" data-ics="16">Dr. A. Khan — ICU Physician</li>
+        <li data-ic="building" data-ics="16">ICU Nursing Station</li>
+        <li data-ic="monitor" data-ics="16">Critical Care Dashboard</li>
       </ul></div>
       <div class="m-sec"><h4>Status</h4>
         <div class="sent-row"><span class="ok">✓</span> Doctor notified</div>
@@ -536,7 +688,7 @@ footer{text-align:center;color:var(--muted2);font-size:11.5px;padding:20px;lette
 
 <div id="toasts"></div>
 <div id="chartTip"></div>
-<footer>SEPSIS SENTINEL · Research Prototype — Not for Clinical Use · All patient data simulated &amp; fictional · No manual vital entry — autonomous HL7/FHIR feed<br>🎤 Presented at <b>Future Innovators Conference 2026</b> · Move &amp; Pick · Centaurus Hall, Islamabad</footer>
+<footer>SEPSIS SENTINEL · Research Prototype — Not for Clinical Use · All patient data simulated &amp; fictional · No manual vital entry — autonomous HL7/FHIR feed<br><span data-ic="mic" data-ics="12"></span> Presented at <b>Future Innovators Conference 2026</b> · Move &amp; Pick · Centaurus Hall, Islamabad</footer>
 
 <script>
 
@@ -546,6 +698,28 @@ footer{text-align:center;color:var(--muted2);font-size:11.5px;padding:20px;lette
    All patient data is fictional and generated in-browser.
    ================================================================ */
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+
+/* ---------- hand-built SVG icon set (stroke, 24px grid) ---------- */
+const IC={
+heart:'<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>',
+wind:'<path d="M9.59 4.42A2 2 0 1 1 11 8H2"/><path d="M17.73 7.73A2.5 2.5 0 1 1 19.5 12H2"/><path d="M12.59 19.41A2 2 0 1 0 14 16H2"/>',
+droplet:'<path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/>',
+thermo:'<path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/>',
+monitor:'<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
+building:'<path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M9 10h1M14 10h1M9 14h1M14 14h1"/>',
+plug:'<path d="M9 7V2M15 7V2"/><path d="M6 7h12v4a6 6 0 0 1-12 0V7z"/><path d="M12 17v5"/>',
+server:'<rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><path d="M6 6h.01M6 18h.01"/>',
+chart:'<path d="M23 6l-9.5 9.5-5-5L1 18"/><path d="M17 6h6v6"/>',
+cpu:'<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M1 9h3M1 15h3M20 9h3M20 15h3"/>',
+bell:'<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
+user:'<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+flask:'<path d="M9 3h6"/><path d="M10 3v6L4.5 18a2 2 0 0 0 1.8 3h11.4a2 2 0 0 0 1.8-3L14 9V3"/><path d="M7.5 13h9"/>',
+file:'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8M16 17H8"/>',
+alert:'<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4M12 17h.01"/>',
+mic:'<path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v4M8 23h8"/>',
+activity:'<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>'
+};
+const ic=(n,s=15)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${IC[n]||""}</svg>`;
 
 /* ---------- deterministic RNG so the demo always looks good ---------- */
 let _s=987654321;
@@ -932,7 +1106,7 @@ function vitalCard(p,k,label,unit,icon,dec){
   let arrow="→",cls="fl";
   if(d>0.12){arrow="↑";cls=badUp?"up":"dn";}
   else if(d<-0.12){arrow="↓";cls=badUp?"dn":"up";}
-  return `<div class="vital-card"><div class="lbl">${icon} ${label}</div>
+  return `<div class="vital-card"><div class="lbl"><span class="vico">${ic(icon)}</span><span>${label}</span></div>
     <div class="val">${now.toFixed(dec)} <small>${unit}</small></div>
     <div class="d ${cls}">${arrow} vs 30 min ago</div></div>`;
 }
@@ -940,7 +1114,7 @@ function bpCard(p){
   const s=p.v.sys,ds=p.hist.sys[p.hist.sys.length-31].v,d=s-ds;
   let arrow="→",cls="fl";
   if(d>1){arrow="↑";cls="dn";}else if(d<-1){arrow="↓";cls="up";}
-  return `<div class="vital-card"><div class="lbl">🩸 Blood Pressure</div>
+  return `<div class="vital-card"><div class="lbl"><span class="vico">${ic("droplet")}</span><span>Blood Pressure</span></div>
     <div class="val">${Math.round(p.v.sys)}/${Math.round(p.v.dia)} <small>mmHg</small></div>
     <div class="d ${cls}">${arrow} vs 30 min ago</div></div>`;
 }
@@ -961,11 +1135,11 @@ function renderPatient(){
   lineChart($("#riskChart"),{series:[{pts:p.riskHist,color:bc,name:"Sepsis risk",unit:"%",fill:true,width:2.5}],
     ymin:0,ymax:100,noPad:true,bands:RISK_BANDS,fmtY:v=>Math.round(v)+"%"});
   $("#vitalCards").innerHTML=
-    vitalCard(p,"hr","Heart Rate","bpm","❤",0)+
-    vitalCard(p,"rr","Respiratory Rate","/min","🌬",0)+
+    vitalCard(p,"hr","Heart Rate","bpm","heart",0)+
+    vitalCard(p,"rr","Respiratory Rate","/min","wind",0)+
     bpCard(p)+
-    vitalCard(p,"spo2","SpO₂","%","💧",0)+
-    vitalCard(p,"temp","Temperature","°C","🌡",1);
+    vitalCard(p,"spo2","SpO₂","%","droplet",0)+
+    vitalCard(p,"temp","Temperature","°C","thermo",1);
   const H=k=>p.hist[k];
   lineChart($("#ch-hr"),{series:[{pts:H("hr"),color:"#f87171",name:"Heart rate",unit:" bpm",fill:true}],ymin:40,ymax:170,dec:0});
   lineChart($("#ch-rr"),{series:[{pts:H("rr"),color:"#fb923c",name:"Resp. rate",unit:" /min",fill:true}],ymin:6,ymax:50,dec:0});
@@ -1002,29 +1176,29 @@ function closeModal(){$("#alertModal").classList.add("hidden");}
 
 /* ---------- integration ---------- */
 const PIPE=[
-  ["🛏️","Bedside Patient Monitors","ECG · SpO₂ · NIBP · respiratory rate · temperature — streaming continuously",false],
-  ["🏥","Hospital Monitoring System","Central aggregator for all bedside devices across ICU & wards",false],
-  ["🔌","HL7 / FHIR / Device Interface","Standards-based ingestion layer — no manual vital-sign entry",false],
-  ["⚙️","SEPSIS SENTINEL Integration Server","Normalization · de-identification · real-time patient timeline builder",true],
-  ["📈","Real-Time Patient Timeline","Longitudinal per-patient record, updated every minute",false],
-  ["🧠","Temporal AI Risk Engine","Deterioration-pattern detection with per-variable explainability",true],
-  ["🚨","Doctor / Nurse Alerts","Automatic escalation with acknowledgement tracking",false],
-  ["🖥️","Hospital Command Dashboard","This screen — live surveillance of every patient",false]
+  ["monitor","Bedside Patient Monitors","ECG · SpO₂ · NIBP · respiratory rate · temperature — streaming continuously",false],
+  ["building","Hospital Monitoring System","Central aggregator for all bedside devices across ICU & wards",false],
+  ["plug","HL7 / FHIR / Device Interface","Standards-based ingestion layer — no manual vital-sign entry",false],
+  ["server","SEPSIS SENTINEL Integration Server","Normalization · de-identification · real-time patient timeline builder",true],
+  ["chart","Real-Time Patient Timeline","Longitudinal per-patient record, updated every minute",false],
+  ["cpu","Temporal AI Risk Engine","Deterioration-pattern detection with per-variable explainability",true],
+  ["bell","Doctor / Nurse Alerts","Automatic escalation with acknowledgement tracking",false],
+  ["monitor","Hospital Command Dashboard","This screen — live surveillance of every patient",false]
 ];
 const SRCS=[
-  ["🖥️","Patient Monitor","ICU & ward bedside devices"],
-  ["🏥","Hospital Information System","ADT · orders · results"],
-  ["🧪","Laboratory System","Blood cultures · lactate · CRP"],
-  ["📋","EHR","History · medications · notes"]
+  ["monitor","Patient Monitor","ICU & ward bedside devices"],
+  ["building","Hospital Information System","ADT · orders · results"],
+  ["flask","Laboratory System","Blood cultures · lactate · CRP"],
+  ["file","EHR","History · medications · notes"]
 ];
 function renderPipe(){
-  $("#pipe").innerHTML=PIPE.map(([ic,t,d,hl],i)=>
-    `${i?'<div class="pipe-arrow">▼</div>':""}<div class="pipe-node${hl?" hl":""}"><div class="ic">${ic}</div><div><b>${t}</b><p>${d}</p></div></div>`
+  $("#pipe").innerHTML=PIPE.map(([icn,t,d,hl],i)=>
+    `${i?'<div class="pipe-arrow">▼</div>':""}<div class="pipe-node${hl?" hl":""}"><div class="ic">${ic(icn,22)}</div><div><b>${t}</b><p>${d}</p></div></div>`
   ).join("");
 }
 function renderSources(){
-  $("#sources").innerHTML=SRCS.map(([ic,t,d])=>
-    `<div class="src"><div style="font-size:22px">${ic}</div><div><b>${t}</b><div style="font-size:12px;color:var(--muted)">${d}</div></div><div class="st"><i class="dot"></i>Connected</div></div>`
+  $("#sources").innerHTML=SRCS.map(([icn,t,d])=>
+    `<div class="src"><div class="sic">${ic(icn,20)}</div><div><b>${t}</b><div style="font-size:12px;color:var(--muted)">${d}</div></div><div class="st"><i class="dot"></i>Connected</div></div>`
   ).join("");
 }
 
@@ -1057,6 +1231,8 @@ function renderAll(){
 
 /* ---------- init ---------- */
 function init(){
+  // hydrate inline SVG icons (replaces data-ic placeholders)
+  $$("[data-ic]").forEach(el=>{el.insertAdjacentHTML("afterbegin",ic(el.dataset.ic,+(el.dataset.ics||15)));});
   $$(".tab").forEach(t=>t.onclick=()=>showView(t.dataset.view));
   $$(".sum-card").forEach(c=>c.onclick=()=>{curFilter=c.dataset.goto;syncFilterBtns();showView("patients");});
   $$(".fbtn").forEach(b=>b.onclick=()=>{curFilter=b.dataset.f;syncFilterBtns();renderTable();});
