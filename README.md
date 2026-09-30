@@ -80,7 +80,11 @@ recommendation, auto-notification status (doctor ✓, nursing station ✓, logge
 
 ## Tech
 
-- Single self-contained `index.html` — vanilla HTML/CSS/JS, zero dependencies, zero network calls.
+- Single self-contained `index.html` — vanilla HTML/CSS/JS, zero dependencies, zero network calls
+  (Google Fonts load progressively with system-font fallback, so it also works fully offline).
+- **Glassmorphism design system**: frosted-glass cards (`backdrop-filter` blur + saturation),
+  layered ambient glows, gradient hairline borders, inner highlights — professional clinical look.
+- **Typography**: Sora for display numerals/headings, Inter for UI text, tabular numerals throughout.
 - Custom canvas charting engine (devicePixelRatio-aware, hover crosshair + tooltips, risk-band backgrounds).
 - Deterministic seeded data generator so the demo looks identical every run.
 
