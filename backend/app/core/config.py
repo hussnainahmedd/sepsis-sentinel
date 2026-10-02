@@ -1,0 +1,81 @@
+"""Central configuration for SEPSIS SENTINEL.
+
+Everything tunable lives here or in environment variables — thresholds,
+simulation speeds, alert rules. Nothing clinical is hard-coded in route
+handlers or (especially) in the frontend.
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+
+# ---------------------------------------------------------------------------
+# Risk classification thresholds (prototype values, NOT clinical standards).
+# The backend is the only place risk levels are decided.
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class RiskThresholds:
+    moderate: float = 25.0   # risk >= 25  -> MODERATE
+    high: float = 50.0       # risk >= 50  -> HIGH
+    critical: float = 80.0   # risk >= 80  -> CRITICAL
+
+    def classify(self, risk: float) -> str:
+        if risk >= self.critical:
+            return "CRITICAL"
+        if risk >= self.high:
+            return "HIGH"
+        if risk >= self.moderate:
+            return "MODERATE"
+        return "LOW"
+
+
+# ---------------------------------------------------------------------------
+# Alert engine rules
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class AlertRules:
+    cooldown_minutes: float = 15.0        # min gap between same-band alerts
+    rapid_rise_delta: float = 15.0        # risk points…
+    rapid_rise_window_minutes: float = 30.0  # …within this window
+    auto_resolve_below: float = 25.0      # risk must stay under this…
+    auto_resolve_minutes: float = 20.0    # …for this long to auto-resolve
+    escalate_after_minutes: float = 10.0  # unacknowledged CRITICAL hint
+
+
+# ---------------------------------------------------------------------------
+# Simulation
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class SimulationConfig:
+    tick_seconds: float = 1.0             # real seconds per engine tick
+    minutes_per_tick: float = 2.0         # clinical minutes per tick (120x)
+    demo_minutes_per_tick: float = 4.0    # Event Demo Mode (240x)
+    backfill_hours: float = 6.0           # history generated on (re)start
+    backfill_step_minutes: float = 5.0
+    lab_interval_minutes: float = 120.0   # labs are infrequent, like real wards
+    patient_count: int = 24
+
+
+MODEL_VERSION = "DEMO-RISK-v1"
+PROTOTYPE_LABEL = "Research Prototype — Not for Clinical Use"
+DATA_LABEL = "SIMULATED CLINICAL DATA"
+
+
+@dataclass
+class Settings:
+    database_url: str = field(
+        default_factory=lambda: os.getenv(
+            "DATABASE_URL", "sqlite:///./sepsis_sentinel.db"
+        )
+    )
+    cors_origins: list[str] = field(
+        default_factory=lambda: os.getenv(
+            "CORS_ORIGINS", "http://localhost:5173,http://localhost:4173"
+        ).split(",")
+    )
+    risk_thresholds: RiskThresholds = field(default_factory=RiskThresholds)
+    alert_rules: AlertRules = field(default_factory=AlertRules)
+    simulation: SimulationConfig = field(default_factory=SimulationConfig)
+
+
+settings = Settings()
