@@ -60,6 +60,24 @@ MODEL_VERSION = "DEMO-RISK-v1"
 PROTOTYPE_LABEL = "Research Prototype — Not for Clinical Use"
 DATA_LABEL = "SIMULATED CLINICAL DATA"
 
+_DEFAULT_CORS_ORIGINS = [
+    "http://localhost:5173",
+    "http://localhost:4173",
+    "https://sepsis-sentinel-brown.vercel.app",
+]
+
+
+def _cors_origins() -> list[str]:
+    """Allowed browser origins. The deployed Vercel origin and local dev
+    origins are always allowed; CORS_ORIGINS can add more. This keeps a
+    dashboard typo or unsaved env edit from taking the live site down."""
+    origins: list[str] = []
+    for raw in _DEFAULT_CORS_ORIGINS + os.getenv("CORS_ORIGINS", "").split(","):
+        origin = raw.strip().rstrip("/")
+        if origin and origin not in origins:
+            origins.append(origin)
+    return origins
+
 
 @dataclass
 class Settings:
@@ -68,11 +86,7 @@ class Settings:
             "DATABASE_URL", "sqlite:///./sepsis_sentinel.db"
         )
     )
-    cors_origins: list[str] = field(
-        default_factory=lambda: os.getenv(
-            "CORS_ORIGINS", "http://localhost:5173,http://localhost:4173"
-        ).split(",")
-    )
+    cors_origins: list[str] = field(default_factory=lambda: _cors_origins())
     risk_thresholds: RiskThresholds = field(default_factory=RiskThresholds)
     alert_rules: AlertRules = field(default_factory=AlertRules)
     simulation: SimulationConfig = field(default_factory=SimulationConfig)
