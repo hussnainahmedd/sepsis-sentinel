@@ -22,9 +22,22 @@ def _make_engine():
     elif url.startswith("postgres://"):
         url = "postgresql+psycopg://" + url[len("postgres://"):]
     connect_args = {}
+    pool_kwargs = {}
     if url.startswith("sqlite"):
         connect_args = {"check_same_thread": False}
-    eng = create_engine(url, connect_args=connect_args, pool_pre_ping=True)
+    elif url.startswith("postgresql"):
+        # Supabase's transaction pooler (PgBouncer transaction mode)
+        # cannot support psycopg prepared statements: pooled backends
+        # get reused across clients and raise DuplicatePreparedStatement
+        # ("prepared statement \"_pg3_1\" already exists"), which was
+        # killing clinical passes on the hosted deployment. Disable
+        # statement preparation and let the pooler own pooling.
+        connect_args = {"prepare_threshold": None}
+        from sqlalchemy.pool import NullPool
+
+        pool_kwargs = {"poolclass": NullPool}
+    eng = create_engine(url, connect_args=connect_args, pool_pre_ping=True,
+                        **pool_kwargs)
     if url.startswith("sqlite"):
         from sqlalchemy import event
 
