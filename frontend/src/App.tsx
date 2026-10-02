@@ -1,0 +1,149 @@
+import { useEffect } from "react";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { api } from "./services/api";
+import { clinicalSocket } from "./services/socket";
+import { useClinicalStore } from "./stores/clinicalStore";
+import { Sidebar, MobileNav } from "./layout/Sidebar";
+import { Topbar } from "./layout/Topbar";
+import { CriticalAlertModal } from "./components/CriticalAlertModal";
+import { Skeleton } from "./components/ui";
+import CommandCenter from "./pages/CommandCenter";
+import Patients from "./pages/Patients";
+import PatientDetail from "./pages/PatientDetail";
+import Alerts from "./pages/Alerts";
+import Analytics from "./pages/Analytics";
+import Integration from "./pages/Integration";
+import Research from "./pages/Research";
+import SystemPage from "./pages/SystemPage";
+
+function useBootstrap() {
+  const setPatients = useClinicalStore((s) => s.setPatients);
+  const setAlerts = useClinicalStore((s) => s.setAlerts);
+  const setSim = useClinicalStore((s) => s.setSim);
+  const setLoaded = useClinicalStore((s) => s.setLoaded);
+  const setConnected = useClinicalStore((s) => s.setConnected);
+  const applyEvent = useClinicalStore((s) => s.applyEvent);
+  const connected = useClinicalStore((s) => s.connected);
+  const bumpPoll = useClinicalStore((s) => s.bumpPoll);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [patients, alerts, sim] = await Promise.all([
+          api.patients(), api.alerts(), api.simStatus(),
+        ]);
+        if (cancelled) return;
+        setPatients(patients);
+        setAlerts(alerts);
+        setSim(sim);
+        setLoaded();
+      } catch {
+        if (!cancelled) setLoaded("Backend unreachable — start the FastAPI server, then retry.");
+      }
+    })();
+
+    clinicalSocket.connect();
+    const offEvent = clinicalSocket.onEvent(applyEvent);
+    const offStatus = clinicalSocket.onStatus(setConnected);
+    return () => {
+      cancelled = true;
+      offEvent();
+      offStatus();
+      clinicalSocket.disconnect();
+    };
+  }, [applyEvent, setAlerts, setConnected, setLoaded, setPatients, setSim]);
+
+  // Polling fallback: if the socket drops, keep the board honest at 5s.
+  useEffect(() => {
+    if (connected) return;
+    const t = window.setInterval(async () => {
+      try {
+        const [patients, alerts, sim] = await Promise.all([
+          api.patients(), api.alerts(), api.simStatus(),
+        ]);
+        setPatients(patients);
+        setAlerts(alerts);
+        setSim(sim);
+        bumpPoll();
+      } catch {
+        /* still offline */
+      }
+    }, 5000);
+    return () => window.clearInterval(t);
+  }, [connected, bumpPoll, setAlerts, setPatients, setSim]);
+}
+
+function BootScreen() {
+  return (
+    <div className="mx-auto w-full max-w-[1440px] space-y-4 px-6 py-6">
+      <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+        {[...Array(4)].map((_, i) => (
+          <Skeleton key={i} className="h-[92px]" />
+        ))}
+      </div>
+      <Skeleton className="h-[68px]" />
+      <Skeleton className="h-[420px]" />
+      <p className="text-center text-[13px] text-fog-500">
+        Connecting to the virtual hospital — generating six hours of clinical history…
+      </p>
+    </div>
+  );
+}
+
+export default function App() {
+  useBootstrap();
+  const loaded = useClinicalStore((s) => s.loaded);
+  const loadError = useClinicalStore((s) => s.loadError);
+
+  return (
+    <BrowserRouter>
+      <div className="flex min-h-screen">
+        <Sidebar />
+        <div className="min-w-0 flex-1">
+          <Topbar />
+          <MobileNav />
+          {!loaded ? (
+            <BootScreen />
+          ) : loadError ? (
+            <div className="mx-auto max-w-lg px-6 py-20 text-center">
+              <p className="font-display text-lg font-semibold text-fog-100">
+                Connection lost — live data connection interrupted
+              </p>
+              <p className="mt-2 text-sm leading-relaxed text-fog-400">{loadError}</p>
+              <button
+                onClick={() => window.location.reload()}
+                className="mt-5 rounded-lg bg-clinical-600 px-4 py-2 text-sm font-medium text-white hover:bg-clinical-500"
+              >
+                Retry connection
+              </button>
+            </div>
+          ) : (
+            <main className="mx-auto w-full max-w-[1500px] px-4 py-5 sm:px-6">
+              <Routes>
+                <Route path="/" element={<CommandCenter />} />
+                <Route path="/patients" element={<Patients />} />
+                <Route path="/patients/:id" element={<PatientDetail />} />
+                <Route path="/alerts" element={<Alerts />} />
+                <Route path="/analytics" element={<Analytics />} />
+                <Route path="/integration" element={<Integration />} />
+                <Route path="/research" element={<Research />} />
+                <Route path="/system" element={<SystemPage />} />
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+              <footer className="mt-10 border-t border-line pt-4 pb-2">
+                <p className="text-[11.5px] leading-relaxed text-fog-500">
+                  SEPSIS SENTINEL is a research prototype for clinical decision support. It does not
+                  replace physician diagnosis and is not for clinical use. Every patient, measurement
+                  and alert on this system is generated by the Virtual Hospital Simulator — no real
+                  patient data is used.
+                </p>
+              </footer>
+            </main>
+          )}
+        </div>
+      </div>
+      <CriticalAlertModal />
+    </BrowserRouter>
+  );
+}
