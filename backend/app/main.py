@@ -29,19 +29,40 @@ from app.websocket.manager import manager
 async def _engine_loop() -> None:
     """One clinical pass per second while the simulation runs. Each pass:
     generate observations -> persist -> compute risk -> evaluate alerts
-    -> broadcast. The dashboard only ever displays this real pipeline."""
+    -> broadcast. The dashboard only ever displays this real pipeline.
+
+    Resilience contract: a failed pass (dropped DB connection, a dead
+    WebSocket client, a bad row) must NEVER kill or wedge this loop —
+    on the hosted tier a silently frozen simulation looks identical to
+    a working one from the health endpoint. Failures are logged with a
+    traceback and the next pass starts from a fresh session."""
+    import logging
+    import time
+    import traceback
+
+    log = logging.getLogger("sepsis.engine")
     while True:
-        started = asyncio.get_event_loop().time()
-        if hospital.status == "RUNNING" and hospital.patients:
-            session = SessionLocal()
-            try:
-                events = clinical_loop.run_pass(
-                    session, hospital, hospital.minutes_per_tick)
-            finally:
-                session.close()
-            for event in events:
-                await manager.broadcast(event)
-        elapsed = asyncio.get_event_loop().time() - started
+        started = time.monotonic()
+        try:
+            if hospital.status == "RUNNING" and hospital.patients:
+                session = SessionLocal()
+                try:
+                    events = clinical_loop.run_pass(
+                        session, hospital, hospital.minutes_per_tick)
+                except Exception:
+                    session.rollback()
+                    raise
+                finally:
+                    session.close()
+                for event in events:
+                    await manager.broadcast(event)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.error("clinical pass failed; loop continues\n%s",
+                      traceback.format_exc())
+            await asyncio.sleep(1.0)
+        elapsed = time.monotonic() - started
         await asyncio.sleep(max(0.1, 1.0 - elapsed))
 
 
@@ -56,7 +77,19 @@ async def lifespan(app: FastAPI):
         else:
             # Restart against a populated DB (host spin-down/wake):
             # rebuild live simulator state from stored observations.
-            hospital.rehydrate(session)
+            # If recovery fails, fall back to a clean reseed rather
+            # than failing startup and taking the whole API down.
+            try:
+                hospital.rehydrate(session)
+            except Exception:
+                import logging
+                import traceback
+
+                logging.getLogger("sepsis.engine").error(
+                    "rehydrate failed; reseeding\n%s",
+                    traceback.format_exc())
+                session.rollback()
+                simulation_api.bootstrap(session)
     finally:
         session.close()
     task = asyncio.create_task(_engine_loop())
