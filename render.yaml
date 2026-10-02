@@ -1,0 +1,17 @@
+# Render blueprint — backend web service.
+# DATABASE_URL must be set as a secret in the Render dashboard
+# (Supabase transaction-pooler connection string). See docs/DEPLOYMENT.md.
+services:
+  - type: web
+    name: sepsis-sentinel-backend
+    env: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
