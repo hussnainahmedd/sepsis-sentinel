@@ -53,6 +53,10 @@ async def lifespan(app: FastAPI):
         from app.models.tables import Patient
         if session.query(Patient).count() == 0:
             simulation_api.bootstrap(session)
+        else:
+            # Restart against a populated DB (host spin-down/wake):
+            # rebuild live simulator state from stored observations.
+            hospital.rehydrate(session)
     finally:
         session.close()
     task = asyncio.create_task(_engine_loop())
