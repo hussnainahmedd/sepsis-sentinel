@@ -14,6 +14,13 @@ from app.core.config import settings
 
 def _make_engine():
     url = settings.database_url
+    # Supabase (and Heroku-style) URLs arrive as postgresql:// — route them
+    # through the psycopg v3 driver explicitly so SQLAlchemy never falls
+    # back to a driver that is not installed.
+    if url.startswith("postgresql://"):
+        url = "postgresql+psycopg://" + url[len("postgresql://"):]
+    elif url.startswith("postgres://"):
+        url = "postgresql+psycopg://" + url[len("postgres://"):]
     connect_args = {}
     if url.startswith("sqlite"):
         connect_args = {"check_same_thread": False}
