@@ -19,6 +19,7 @@ import random
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models.tables import Observation, Patient
@@ -77,6 +78,19 @@ BACKFILL_MINUTES = 360.0  # must match config backfill_hours (6h)
 def _smoothstep(p: float) -> float:
     p = max(0.0, min(1.0, p))
     return p * p * (3 - 2 * p)
+
+
+def _invert_smoothstep(y: float) -> float:
+    """Numeric inverse of _smoothstep on [0, 1] (monotonic there)."""
+    y = max(0.0, min(1.0, y))
+    lo, hi = 0.0, 1.0
+    for _ in range(60):
+        mid = 0.5 * (lo + hi)
+        if _smoothstep(mid) < y:
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
 
 
 @dataclass
@@ -148,6 +162,103 @@ class VirtualHospital:
                 minutes=rng.uniform(10, 100))
             self.patients[disp] = sim
         session.commit()
+
+    # -- restart recovery -----------------------------------------------------
+    def rehydrate(self, session: Session) -> None:
+        """Rebuild live simulator state from an existing database.
+
+        Used when the process restarts against a populated DB (e.g. a
+        host spin-down/wake): seed() is skipped because patients already
+        exist, but without this the engine would sit empty forever.
+        Construction mirrors seed() exactly — same base vitals, same
+        per-patient RNG seeding — then each patient's current physiology
+        is overlaid from their latest VALID observations and their
+        scenario clock is positioned to match, so trajectories keep
+        evolving sensibly instead of restarting from baseline.
+        """
+        self.status = "RUNNING"
+        self.mode = "STANDARD"
+        self.minutes_per_tick = 2.0
+        self.patients = {}
+
+        latest = session.query(func.max(Observation.timestamp)).scalar()
+        self.sim_now = latest or datetime.now().replace(microsecond=0)
+        self.session_started_at = self.sim_now
+        sim_now = self.sim_now
+
+        rows_by_id = {p.display_id: p for p in session.query(Patient).all()}
+        cur_vitals = ["heart_rate", "respiratory_rate", "systolic_bp",
+                      "diastolic_bp", "spo2", "temperature"]
+        for i, (disp, _bed, _unit, _age, _sex, _scenario, dur) \
+                in enumerate(ROSTER):
+            row = rows_by_id.get(disp)
+            if row is None:
+                continue
+            # Mirror seed(): identical base and identical RNG stream.
+            rng = random.Random(10_000 + i * 37)
+            if disp == "P-1047":
+                base = {"heart_rate": 88.0, "respiratory_rate": 17.0,
+                        "systolic_bp": 118.0, "diastolic_bp": 76.0,
+                        "spo2": 97.0, "temperature": 37.2}
+            else:
+                base = {
+                    "heart_rate": rng.uniform(66, 88),
+                    "respiratory_rate": rng.uniform(13, 18),
+                    "systolic_bp": rng.uniform(108, 128),
+                    "diastolic_bp": rng.uniform(64, 82),
+                    "spo2": rng.uniform(96.5, 99),
+                    "temperature": rng.uniform(36.5, 37.1),
+                }
+
+            scenario = row.scenario
+            duration = float(dur)
+            if scenario in ("gradual_deterioration", "rapid_deterioration") \
+                    and duration <= 0:
+                duration = 120.0
+
+            sim = PatientSim(db_id=row.id, display_id=disp,
+                             scenario=scenario, duration_min=duration,
+                             base=base, cur=dict(base), rng=rng,
+                             next_spike_at=rng.uniform(60, 240),
+                             wander_phase=rng.uniform(0, 6.28))
+            sim.next_lab_at = sim_now + timedelta(
+                minutes=rng.uniform(10, 100))
+
+            # Current physiology: latest VALID reading per vital,
+            # falling back to baseline where none exists.
+            recent = (
+                session.query(Observation)
+                .filter(Observation.patient_id == row.id,
+                        Observation.quality == "VALID",
+                        Observation.value.isnot(None),
+                        Observation.measurement_type.in_(cur_vitals))
+                .order_by(Observation.timestamp.desc(), Observation.id.desc())
+                .all()
+            )
+            seen: set[str] = set()
+            for obs in recent:
+                if obs.measurement_type not in seen:
+                    sim.cur[obs.measurement_type] = float(obs.value)
+                    seen.add(obs.measurement_type)
+                if len(seen) == len(cur_vitals):
+                    break
+
+            # Position the scenario clock so the deterioration
+            # multiplier implied by the current heart rate is preserved.
+            m_est = max(0.0, min(1.0, (
+                sim.cur["heart_rate"] - base["heart_rate"]
+            ) / DETERIORATION["heart_rate"]))
+            if scenario in ("gradual_deterioration", "rapid_deterioration"):
+                sim.scenario_elapsed = \
+                    _invert_smoothstep(m_est) * duration
+            elif scenario == "moderate" and duration > 0:
+                sim.scenario_elapsed = \
+                    _invert_smoothstep(m_est / 0.45) * duration
+            elif scenario == "recovery" and duration > 0:
+                sim.scenario_elapsed = \
+                    _invert_smoothstep(1.0 - m_est / 0.8) * duration
+            sim.last_progress = self._multiplier(sim)
+            self.patients[disp] = sim
 
     # -- physiology ---------------------------------------------------------
     def _multiplier(self, sim: PatientSim) -> float:
