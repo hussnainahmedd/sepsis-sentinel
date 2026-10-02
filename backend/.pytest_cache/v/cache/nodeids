@@ -10,6 +10,8 @@
   "tests/test_api.py::test_risk_history_exists_for_showcase",
   "tests/test_api.py::test_summary_matches_patient_state",
   "tests/test_api.py::test_unknown_patient_404",
+  "tests/test_restart_resilience.py::test_broadcast_drops_dead_and_hanging_sockets",
+  "tests/test_restart_resilience.py::test_rehydrate_restores_patients_and_clock_advances",
   "tests/test_risk_engine.py::test_contributors_are_explainable",
   "tests/test_risk_engine.py::test_deterioration_trajectory_crosses_bands",
   "tests/test_risk_engine.py::test_endpoint_sustained_is_critical",
