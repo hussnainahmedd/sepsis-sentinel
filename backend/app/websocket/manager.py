@@ -8,6 +8,7 @@ applies incremental events. Envelope format:
 """
 from __future__ import annotations
 
+import asyncio
 import json
 
 from fastapi import WebSocket
@@ -31,7 +32,10 @@ class ConnectionManager:
         dead = []
         for ws in list(self.active):
             try:
-                await ws.send_text(message)
+                # A half-open socket (closed tab, dropped network) can
+                # block send_text effectively forever; without a timeout
+                # one dead dashboard wedges the whole clinical loop.
+                await asyncio.wait_for(ws.send_text(message), timeout=3.0)
             except Exception:
                 dead.append(ws)
         for ws in dead:
