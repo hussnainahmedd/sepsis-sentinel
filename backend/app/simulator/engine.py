@@ -233,6 +233,7 @@ class VirtualHospital:
                         Observation.value.isnot(None),
                         Observation.measurement_type.in_(cur_vitals))
                 .order_by(Observation.timestamp.desc(), Observation.id.desc())
+                .limit(300)
                 .all()
             )
             seen: set[str] = set()
