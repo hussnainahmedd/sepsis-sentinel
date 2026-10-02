@@ -6,7 +6,9 @@ websockets>=12.0
 python-dotenv>=1.0
 # Deployed database (Supabase PostgreSQL) driver — only needed when
 # DATABASE_URL points at Postgres. Local event mode uses SQLite.
-psycopg2-binary>=2.9
+# psycopg v3 (not psycopg2): ships binary wheels for current Pythons,
+# which hosts like Render (Python 3.13/3.14) require.
+psycopg[binary]>=3.1
 
 # Development / tests
 pytest>=8.0
