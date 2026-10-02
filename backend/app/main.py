@@ -41,19 +41,26 @@ async def _engine_loop() -> None:
     import traceback
 
     log = logging.getLogger("sepsis.engine")
+
+    def _run_one_pass() -> list:
+        """Synchronous DB work — always called via asyncio.to_thread so
+        a slow pass can never block the event loop (and with it every
+        API response and Render's health check)."""
+        session = SessionLocal()
+        try:
+            return clinical_loop.run_pass(
+                session, hospital, hospital.minutes_per_tick)
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
     while True:
         started = time.monotonic()
         try:
             if hospital.status == "RUNNING" and hospital.patients:
-                session = SessionLocal()
-                try:
-                    events = clinical_loop.run_pass(
-                        session, hospital, hospital.minutes_per_tick)
-                except Exception:
-                    session.rollback()
-                    raise
-                finally:
-                    session.close()
+                events = await asyncio.to_thread(_run_one_pass)
                 for event in events:
                     await manager.broadcast(event)
         except asyncio.CancelledError:
@@ -123,6 +130,19 @@ app.include_router(alerts_api.router)
 app.include_router(simulation_api.router)
 app.include_router(dashboard_api.router)
 app.include_router(system_api.router)
+
+
+@app.api_route("/", methods=["GET", "HEAD"])
+def root():
+    """Service root. Platform port scanners and uptime probes hit `/`;
+    answer them cleanly instead of 404."""
+    return {
+        "service": "SEPSIS SENTINEL",
+        "status": "ok",
+        "prototype": PROTOTYPE_LABEL,
+        "health": "/api/v1/health",
+        "docs": "/docs",
+    }
 
 
 @app.websocket("/ws/clinical-stream")
