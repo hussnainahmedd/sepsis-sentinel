@@ -1,0 +1,90 @@
+@import "tailwindcss";
+
+@theme {
+  /* SEPSIS SENTINEL clinical design system — deep navy, restrained,
+     precise. Status colour is semantic only; never decoration. */
+  --color-ink-950: #060b16;
+  --color-ink-900: #0a1220;
+  --color-ink-850: #0d1626;
+  --color-ink-800: #111e33;
+  --color-ink-750: #152540;
+  --color-line: #1c2c47;
+  --color-line-strong: #2a3f63;
+  --color-fog-100: #e8effa;
+  --color-fog-300: #b9c8e2;
+  --color-fog-400: #93a6c4;
+  --color-fog-500: #64769a;
+  --color-clinical-400: #6aa6ff;
+  --color-clinical-500: #4c8dff;
+  --color-clinical-600: #2f6fe4;
+  --color-stream-400: #38bdf8;
+  --color-low: #34d399;
+  --color-moderate: #fbbf24;
+  --color-high: #fb923c;
+  --color-critical: #f87171;
+  --color-critical-deep: #dc2626;
+  --font-display: "Sora", "Inter", system-ui, sans-serif;
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+html,
+body {
+  background: var(--color-ink-950);
+  color: var(--color-fog-100);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.tnum {
+  font-variant-numeric: tabular-nums lining-nums;
+  font-feature-settings: "tnum" 1, "cv05" 1;
+}
+
+/* hairline panel */
+.panel {
+  background: var(--color-ink-850);
+  border: 1px solid var(--color-line);
+  border-radius: 12px;
+}
+.panel-hover {
+  transition: border-color 160ms ease, background 160ms ease;
+}
+.panel-hover:hover {
+  border-color: var(--color-line-strong);
+  background: var(--color-ink-800);
+}
+
+/* restrained top accent used on the app frame only */
+.frame-accent {
+  background: linear-gradient(90deg, transparent, rgba(76, 141, 255, 0.35), transparent);
+  height: 1px;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: #22345a;
+  border-radius: 8px;
+  border: 2px solid #060b16;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-clinical-500);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
