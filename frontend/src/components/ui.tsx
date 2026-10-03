@@ -89,7 +89,7 @@ export function TrendIndicator({
       </span>
     );
   const rising = direction === "rising" || direction === "rapidly_rising";
-  const color = rising ? "#fb923c" : "#34d399";
+  const color = rising ? "#bc4c08" : "#17875a";
   const Icon = rising ? ArrowUpRight : ArrowDownRight;
   return (
     <span className="inline-flex items-center gap-1 text-xs font-medium" style={{ color }}>
@@ -108,7 +108,7 @@ export function RiskMeter({ risk, level }: { risk: number; level: RiskLevel }) {
       <span className="tnum font-display text-[17px] font-semibold text-fog-100 w-9">
         {Math.round(animated)}
       </span>
-      <div className="h-1.5 w-20 overflow-hidden rounded-full bg-ink-750">
+      <div className="h-1.5 w-14 overflow-hidden rounded-full bg-ink-750">
         <div
           className="h-full rounded-full transition-[width] duration-700 ease-out"
           style={{ width: `${Math.min(100, animated)}%`, background: RISK_META[level].color }}
