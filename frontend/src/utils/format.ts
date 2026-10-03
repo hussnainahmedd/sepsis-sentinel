@@ -34,10 +34,10 @@ export function fmtVital(v: number | null | undefined, digits = 0): string {
 }
 
 export const RISK_META = {
-  LOW: { label: "LOW", color: "#34d399", bg: "rgba(52,211,153,0.10)" },
-  MODERATE: { label: "MODERATE", color: "#fbbf24", bg: "rgba(251,191,36,0.10)" },
-  HIGH: { label: "HIGH", color: "#fb923c", bg: "rgba(251,146,60,0.12)" },
-  CRITICAL: { label: "CRITICAL", color: "#f87171", bg: "rgba(248,113,113,0.12)" },
+  LOW: { label: "LOW", color: "#17875a", bg: "rgba(30,158,106,0.10)" },
+  MODERATE: { label: "MODERATE", color: "#b45309", bg: "rgba(217,119,6,0.12)" },
+  HIGH: { label: "HIGH", color: "#bc4c08", bg: "rgba(217,108,27,0.12)" },
+  CRITICAL: { label: "CRITICAL", color: "#c22e22", bg: "rgba(207,53,39,0.10)" },
 } as const;
 
 export const RECOMMENDED_ACTION =
