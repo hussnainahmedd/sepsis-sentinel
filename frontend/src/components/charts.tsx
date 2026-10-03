@@ -35,7 +35,7 @@ export function RiskTrajectoryChart({ data, height = 240 }: { data: RiskPoint[];
           <linearGradient id="riskFill" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#d96c1e" stopOpacity={0.30} />
             <stop offset="55%" stopColor="#d97706" stopOpacity={0.12} />
-            <stop offset="100%" stopColor="#17808f" stopOpacity={0.05} />
+            <stop offset="100%" stopColor="#178a46" stopOpacity={0.05} />
           </linearGradient>
         </defs>
         <CartesianGrid stroke={GRID} strokeDasharray="3 6" vertical={false} />
@@ -61,7 +61,7 @@ const VITAL_STYLE: Record<string, { color: string; unit: string; digits: number;
 };
 
 export function VitalChart({ data, type, height = 132 }: { data: Observation[]; type: string; height?: number }) {
-  const style = VITAL_STYLE[type] ?? { color: "#17808f", unit: "", digits: 0 };
+  const style = VITAL_STYLE[type] ?? { color: "#178a46", unit: "", digits: 0 };
   const rows = data
     .filter((d) => d.measurement_type === type)
     .map((d) => ({ t: d.timestamp, v: d.value, digits: style.digits }));
@@ -87,8 +87,8 @@ export function AlertsBarChart({ data }: { data: { timestamp: string; count: num
         <CartesianGrid stroke={GRID} strokeDasharray="3 6" vertical={false} />
         <XAxis dataKey="t" tickFormatter={(t) => fmtClock(t)} tick={TICK} axisLine={{ stroke: GRID }} tickLine={false} minTickGap={40} />
         <YAxis allowDecimals={false} tick={TICK} axisLine={false} tickLine={false} />
-        <Tooltip content={<ChartTip />} cursor={{ fill: "rgba(23,128,143,0.07)" }} />
-        <Bar dataKey="count" fill="#17808f" radius={[4, 4, 0, 0]} maxBarSize={26} />
+        <Tooltip content={<ChartTip />} cursor={{ fill: "rgba(23,138,70,0.07)" }} />
+        <Bar dataKey="count" fill="#178a46" radius={[4, 4, 0, 0]} maxBarSize={26} />
       </BarChart>
     </ResponsiveContainer>
   );
@@ -105,7 +105,7 @@ export function RiskDistributionChart({ byLevel }: { byLevel: Record<string, num
         <CartesianGrid stroke={GRID} strokeDasharray="3 6" horizontal={false} />
         <XAxis type="number" allowDecimals={false} tick={TICK} axisLine={false} tickLine={false} />
         <YAxis type="category" dataKey="level" tick={{ ...TICK, fontSize: 12 }} axisLine={false} tickLine={false} width={76} />
-        <Tooltip content={<ChartTip />} cursor={{ fill: "rgba(23,128,143,0.07)" }} />
+        <Tooltip content={<ChartTip />} cursor={{ fill: "rgba(23,138,70,0.07)" }} />
         <Bar dataKey="count" radius={[0, 4, 4, 0]} maxBarSize={22}>
           {rows.map((r) => (
             <Cell key={r.level} fill={colors[r.level]} fillOpacity={0.85} />
