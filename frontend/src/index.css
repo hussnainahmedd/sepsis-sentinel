@@ -1,25 +1,25 @@
 @import "tailwindcss";
 
 @theme {
-  /* SEPSIS SENTINEL clinical design system — light, precise, human.
-     Modelled on production hospital dashboards (light canvas, white
-     panels, hairline dividers, one teal accent). Status colour is
-     semantic only; never decoration. */
-  --color-ink-950: #eef3f5;
+  /* SEPSIS SENTINEL clinical design system — light green, precise, human.
+     Modelled on production hospital dashboards and Pakistani government
+     portals (soft mint canvas, white panels, deep green primary).
+     Status colour is semantic only; never decoration. */
+  --color-ink-950: #edf5ee;
   --color-ink-900: #ffffff;
   --color-ink-850: #ffffff;
-  --color-ink-800: #f4f8f9;
-  --color-ink-750: #e7eff2;
-  --color-line: #dbe5e9;
-  --color-line-strong: #b7ccd3;
-  --color-fog-100: #1d2b33;
-  --color-fog-300: #3c545f;
-  --color-fog-400: #5d757f;
-  --color-fog-500: #8496a0;
-  --color-clinical-400: #2f9aa8;
-  --color-clinical-500: #17808f;
-  --color-clinical-600: #0c6673;
-  --color-stream-400: #2f9aa8;
+  --color-ink-800: #f3faf4;
+  --color-ink-750: #e2f1e4;
+  --color-line: #d6e8d9;
+  --color-line-strong: #a8cbae;
+  --color-fog-100: #1d2b21;
+  --color-fog-300: #3d5546;
+  --color-fog-400: #5c7466;
+  --color-fog-500: #82968a;
+  --color-clinical-400: #35a65a;
+  --color-clinical-500: #178a46;
+  --color-clinical-600: #0d7038;
+  --color-stream-400: #35a65a;
   --color-low: #1e9e6a;
   --color-moderate: #d97706;
   --color-high: #c2570b;
@@ -58,9 +58,9 @@ body {
   background: var(--color-ink-800);
 }
 
-/* slim teal rule under the app header */
+/* slim green rule under the app header */
 .frame-accent {
-  background: linear-gradient(90deg, transparent, rgba(23, 128, 143, 0.45), transparent);
+  background: linear-gradient(90deg, transparent, rgba(13, 112, 56, 0.45), transparent);
   height: 1px;
 }
 
@@ -69,9 +69,9 @@ body {
   height: 10px;
 }
 ::-webkit-scrollbar-thumb {
-  background: #c3d3da;
+  background: #bcd8c0;
   border-radius: 8px;
-  border: 2px solid #eef3f5;
+  border: 2px solid #edf5ee;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
