@@ -4,7 +4,7 @@ import { BellRing, Pause, Play, RotateCcw, Zap } from "lucide-react";
 import { useClinicalStore, sortPatients } from "../stores/clinicalStore";
 import { api } from "../services/api";
 import { PipelineStrip } from "../components/PipelineStrip";
-import { PatientTable } from "../components/PatientTable";
+import { GroupedPatientCards } from "../components/PatientCards";
 import { Button, RiskBadge, StatCell, TrendIndicator } from "../components/ui";
 import { fmtAgo, RISK_META } from "../utils/format";
 import { cn } from "../utils/cn";
@@ -72,9 +72,9 @@ export default function CommandCenter() {
       <PipelineStrip />
 
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_330px]">
-        {/* patient monitoring table */}
-        <section className="panel overflow-hidden">
-          <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
+        {/* patients by unit — one card per patient */}
+        <section>
+          <div className="mb-3 flex flex-wrap items-center gap-2 px-0.5">
             <h2 className="font-display text-[15px] font-semibold text-fog-100">
               Patient Monitoring
             </h2>
@@ -95,7 +95,7 @@ export default function CommandCenter() {
               ))}
             </div>
           </div>
-          <PatientTable patients={filtered} simTime={sim?.sim_time ?? null} />
+          <GroupedPatientCards patients={filtered} simTime={sim?.sim_time ?? null} />
         </section>
 
         {/* right rail */}
