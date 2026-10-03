@@ -75,7 +75,7 @@ export function PatientTable({
 
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[880px] border-collapse">
+      <table className="w-full min-w-[800px] border-collapse">
         <thead>
           <tr className="border-b border-line">
             {header("Patient", "bed")}
