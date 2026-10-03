@@ -1,29 +1,31 @@
 @import "tailwindcss";
 
 @theme {
-  /* SEPSIS SENTINEL clinical design system — deep navy, restrained,
-     precise. Status colour is semantic only; never decoration. */
-  --color-ink-950: #060b16;
-  --color-ink-900: #0a1220;
-  --color-ink-850: #0d1626;
-  --color-ink-800: #111e33;
-  --color-ink-750: #152540;
-  --color-line: #1c2c47;
-  --color-line-strong: #2a3f63;
-  --color-fog-100: #e8effa;
-  --color-fog-300: #b9c8e2;
-  --color-fog-400: #93a6c4;
-  --color-fog-500: #64769a;
-  --color-clinical-400: #6aa6ff;
-  --color-clinical-500: #4c8dff;
-  --color-clinical-600: #2f6fe4;
-  --color-stream-400: #38bdf8;
-  --color-low: #34d399;
-  --color-moderate: #fbbf24;
-  --color-high: #fb923c;
-  --color-critical: #f87171;
-  --color-critical-deep: #dc2626;
-  --font-display: "Sora", "Inter", system-ui, sans-serif;
+  /* SEPSIS SENTINEL clinical design system — light, precise, human.
+     Modelled on production hospital dashboards (light canvas, white
+     panels, hairline dividers, one teal accent). Status colour is
+     semantic only; never decoration. */
+  --color-ink-950: #eef3f5;
+  --color-ink-900: #ffffff;
+  --color-ink-850: #ffffff;
+  --color-ink-800: #f4f8f9;
+  --color-ink-750: #e7eff2;
+  --color-line: #dbe5e9;
+  --color-line-strong: #b7ccd3;
+  --color-fog-100: #1d2b33;
+  --color-fog-300: #3c545f;
+  --color-fog-400: #5d757f;
+  --color-fog-500: #8496a0;
+  --color-clinical-400: #2f9aa8;
+  --color-clinical-500: #17808f;
+  --color-clinical-600: #0c6673;
+  --color-stream-400: #2f9aa8;
+  --color-low: #1e9e6a;
+  --color-moderate: #d97706;
+  --color-high: #c2570b;
+  --color-critical: #cf3527;
+  --color-critical-deep: #b3261e;
+  --font-display: "Inter", system-ui, sans-serif;
   --font-sans: "Inter", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 }
@@ -41,11 +43,12 @@ body {
   font-feature-settings: "tnum" 1, "cv05" 1;
 }
 
-/* hairline panel */
+/* white clinical panel with a soft, realistic shadow */
 .panel {
   background: var(--color-ink-850);
   border: 1px solid var(--color-line);
   border-radius: 12px;
+  box-shadow: 0 1px 2px rgba(29, 43, 51, 0.04);
 }
 .panel-hover {
   transition: border-color 160ms ease, background 160ms ease;
@@ -55,9 +58,9 @@ body {
   background: var(--color-ink-800);
 }
 
-/* restrained top accent used on the app frame only */
+/* slim teal rule under the app header */
 .frame-accent {
-  background: linear-gradient(90deg, transparent, rgba(76, 141, 255, 0.35), transparent);
+  background: linear-gradient(90deg, transparent, rgba(23, 128, 143, 0.45), transparent);
   height: 1px;
 }
 
@@ -66,9 +69,9 @@ body {
   height: 10px;
 }
 ::-webkit-scrollbar-thumb {
-  background: #22345a;
+  background: #c3d3da;
   border-radius: 8px;
-  border: 2px solid #060b16;
+  border: 2px solid #eef3f5;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
