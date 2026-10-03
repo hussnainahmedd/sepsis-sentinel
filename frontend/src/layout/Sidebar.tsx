@@ -54,7 +54,7 @@ function NavItems({ onNavigate }: { onNavigate?: () => void }) {
                   cn(
                     "flex items-center gap-3 rounded-lg px-3 py-2 text-[13.5px] font-medium transition-colors",
                     isActive
-                      ? "bg-clinical-500/10 text-clinical-600 shadow-[inset_2px_0_0_#17808f]"
+                      ? "bg-clinical-500/10 text-clinical-600 shadow-[inset_2px_0_0_#0d7038]"
                       : "text-fog-400 hover:bg-ink-800 hover:text-fog-100",
                   )
                 }
