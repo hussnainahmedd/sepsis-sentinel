@@ -1,10 +1,10 @@
 import { useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { Search } from "lucide-react";
 import { useClinicalStore, sortPatients } from "../stores/clinicalStore";
 import type { RiskLevel } from "../types/contracts";
-import { fmtAgo, fmtVital, RISK_META } from "../utils/format";
-import { RiskBadge, TrendIndicator, EmptyState } from "../components/ui";
+import { RISK_META } from "../utils/format";
+import { EmptyState } from "../components/ui";
+import { GroupedPatientCards } from "../components/PatientCards";
 import { cn } from "../utils/cn";
 
 const UNIT_FILTERS = ["All Units", "ICU", "Emergency", "Medical Ward"];
@@ -13,7 +13,6 @@ const LEVEL_FILTERS: Array<"ALL" | RiskLevel> = ["ALL", "CRITICAL", "HIGH", "MOD
 export default function Patients() {
   const patients = useClinicalStore((s) => s.patients);
   const simTime = useClinicalStore((s) => s.sim?.sim_time ?? null);
-  const navigate = useNavigate();
   const [unit, setUnit] = useState("All Units");
   const [level, setLevel] = useState<(typeof LEVEL_FILTERS)[number]>("ALL");
   const [q, setQ] = useState("");
@@ -38,7 +37,7 @@ export default function Patients() {
       <div>
         <h1 className="font-display text-[22px] font-bold tracking-tight text-fog-100">Patients</h1>
         <p className="text-[13px] text-fog-400">
-          Every monitored bed in the virtual hospital, ranked by current risk.
+          Every monitored bed in the virtual hospital — one card per patient, separated by unit.
         </p>
       </div>
 
@@ -74,55 +73,7 @@ export default function Patients() {
           <EmptyState title="No patients match" detail="Try a different unit, level or search term." />
         </div>
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-          {list.map((p) => {
-            const v = p.vitals;
-            return (
-              <button key={p.display_id} onClick={() => navigate(`/patients/${p.display_id}`)}
-                className="panel panel-hover p-4 text-left">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <p className="text-[15px] font-semibold text-fog-100">{p.bed}</p>
-                    <p className="text-xs text-fog-500">
-                      {p.display_id} · {p.unit} · {p.age_group} {p.sex}
-                    </p>
-                  </div>
-                  <RiskBadge level={p.risk_level} />
-                </div>
-                <div className="mt-3 flex items-end justify-between">
-                  <div>
-                    <p className="tnum font-display text-[30px] font-bold leading-none"
-                      style={{ color: RISK_META[p.risk_level].color }}>
-                      {Math.round(p.risk)}
-                      <span className="text-[15px] text-fog-500">%</span>
-                    </p>
-                    <p className="mt-1 text-[11px] text-fog-500">sepsis risk</p>
-                  </div>
-                  <TrendIndicator direction={p.trend_direction} delta={p.risk_trend} />
-                </div>
-                <div className="tnum mt-3 grid grid-cols-4 gap-1 border-t border-line pt-3 text-center">
-                  {[
-                    ["HR", fmtVital(v?.heart_rate)],
-                    ["RR", fmtVital(v?.respiratory_rate)],
-                    ["SpO₂", fmtVital(v?.spo2)],
-                    ["Temp", fmtVital(v?.temperature, 1)],
-                  ].map(([label, val]) => (
-                    <span key={label}>
-                      <span className="block text-[13px] font-medium text-fog-100">{val}</span>
-                      <span className="block text-[10px] uppercase tracking-wide text-fog-500">{label}</span>
-                    </span>
-                  ))}
-                </div>
-                <p className="mt-2.5 text-[11px] text-fog-500">
-                  Updated {fmtAgo(p.last_update, simTime)}
-                  {v?.data_quality === "MISSING" && (
-                    <span className="ml-2 font-medium text-moderate">· feed interrupted</span>
-                  )}
-                </p>
-              </button>
-            );
-          })}
-        </div>
+        <GroupedPatientCards patients={list} simTime={simTime} />
       )}
     </div>
   );
