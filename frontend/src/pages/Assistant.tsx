@@ -1,0 +1,241 @@
+import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { ArrowUpRight, MessagesSquare, Send, Stethoscope } from "lucide-react";
+import { useClinicalStore } from "../stores/clinicalStore";
+import {
+  answerClinicalQuestion, type AssistantReply,
+} from "../services/assistant";
+import { RiskBadge } from "../components/ui";
+import { cn } from "../utils/cn";
+
+interface Message {
+  role: "user" | "assistant";
+  text: string;
+  patientId?: string;
+}
+
+const SUGGESTIONS = [
+  "Who is critical right now?",
+  "ICU-07",
+  "Why is P-1047 deteriorating?",
+  "ICU round",
+  "Any new alerts?",
+  "Ward round",
+];
+
+const INTRO =
+  "I read the live board on every question — every bed, unit and alert. " +
+  "Ask me about a patient by bed (ICU-07), by ID (P-1047), or ask for a unit round, " +
+  "the critical list, or the latest alerts. Every number I give you comes from the " +
+  "current patient state, not from memory of an old reading.";
+
+export default function Assistant() {
+  const navigate = useNavigate();
+  const patients = useClinicalStore((s) => s.patients);
+  const alerts = useClinicalStore((s) => s.alerts);
+  const sim = useClinicalStore((s) => s.sim);
+
+  const [messages, setMessages] = useState<Message[]>([
+    { role: "assistant", text: INTRO },
+  ]);
+  const [draft, setDraft] = useState("");
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
+  }, [messages]);
+
+  const ask = (raw: string) => {
+    const text = raw.trim();
+    if (!text) return;
+    const reply: AssistantReply = answerClinicalQuestion(text, {
+      patients: Object.values(patients),
+      alerts,
+      simTime: sim?.sim_time ?? null,
+    });
+    setMessages((m) => [
+      ...m,
+      { role: "user", text },
+      { role: "assistant", text: reply.text, patientId: reply.patientId },
+    ]);
+    setDraft("");
+  };
+
+  const list = Object.values(patients);
+  const counts = {
+    CRITICAL: list.filter((p) => p.risk_level === "CRITICAL").length,
+    HIGH: list.filter((p) => p.risk_level === "HIGH").length,
+  };
+  const topRisk = [...list].sort((a, b) => b.risk - a.risk).slice(0, 4);
+
+  return (
+    <div className="space-y-4">
+      {/* header */}
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="font-display text-[22px] font-bold text-fog-100">
+            Clinical Assistant
+          </h1>
+          <p className="mt-0.5 text-[13px] text-fog-400">
+            One conversation over the whole board — ask by bed, patient ID or unit.
+          </p>
+        </div>
+        <div className="rounded-lg border border-line bg-ink-900 px-3 py-2 text-right">
+          <p className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-fog-500">
+            Model slot
+          </p>
+          <p className="text-[12px] font-medium text-fog-300">
+            Live board + DEMO-RISK-v1 · <span className="text-moderate">trained model not connected yet</span>
+          </p>
+        </div>
+      </div>
+
+      <div className="grid gap-4 xl:grid-cols-[1fr_300px]">
+        {/* chat column */}
+        <section className="panel flex min-h-[560px] flex-col overflow-hidden">
+          <div ref={scrollRef} className="flex-1 space-y-4 overflow-y-auto px-5 py-5">
+            {messages.map((m, i) => (
+              <div
+                key={i}
+                className={cn("flex gap-3", m.role === "user" && "flex-row-reverse")}
+              >
+                <div
+                  className={cn(
+                    "flex h-8 w-8 shrink-0 items-center justify-center rounded-full",
+                    m.role === "assistant"
+                      ? "bg-clinical-600 text-white"
+                      : "bg-ink-750 text-fog-400",
+                  )}
+                >
+                  {m.role === "assistant" ? <Stethoscope size={15} /> : <MessagesSquare size={15} />}
+                </div>
+                <div
+                  className={cn(
+                    "max-w-[85%] rounded-xl px-4 py-3 text-[13.5px] leading-relaxed",
+                    m.role === "assistant"
+                      ? "bg-ink-800 text-fog-100"
+                      : "bg-clinical-600 text-white",
+                  )}
+                >
+                  <p className="whitespace-pre-wrap">{m.text}</p>
+                  {m.patientId && (
+                    <button
+                      onClick={() => navigate(`/patients/${m.patientId}`)}
+                      className="mt-2 inline-flex items-center gap-1 rounded-md border border-line bg-ink-900 px-2.5 py-1 text-[12px] font-medium text-clinical-600 hover:border-line-strong"
+                    >
+                      Open {m.patientId} <ArrowUpRight size={13} />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* suggestions + composer */}
+          <div className="border-t border-line px-5 py-3">
+            <div className="mb-3 flex flex-wrap gap-1.5">
+              {SUGGESTIONS.map((s) => (
+                <button
+                  key={s}
+                  onClick={() => ask(s)}
+                  className="rounded-full border border-line bg-ink-900 px-3 py-1 text-[12px] font-medium text-fog-300 transition-colors hover:border-clinical-500 hover:text-clinical-600"
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                ask(draft);
+              }}
+              className="flex gap-2"
+            >
+              <input
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                placeholder="Ask about a bed, a patient, a unit… e.g. “How is ICU-07?”"
+                aria-label="Ask the clinical assistant"
+                className="flex-1 rounded-lg border border-line bg-ink-900 px-3.5 py-2.5 text-[13.5px] text-fog-100 placeholder:text-fog-500 focus:border-clinical-500 focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={!draft.trim()}
+                className="inline-flex items-center gap-2 rounded-lg bg-clinical-600 px-4 py-2.5 text-[13px] font-medium text-white transition-colors hover:bg-clinical-500 disabled:opacity-50"
+              >
+                <Send size={15} /> Ask
+              </button>
+            </form>
+            <p className="mt-2 text-[11px] leading-relaxed text-fog-500">
+              Simulated data only. Answers are generated from the current board state and the
+              DEMO-RISK-v1 engine — decision support for a research prototype, not a diagnosis.
+            </p>
+          </div>
+        </section>
+
+        {/* live context rail */}
+        <aside className="space-y-4">
+          <div className="panel px-4 py-4">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-fog-500">
+              Live context
+            </p>
+            <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+              <div className="rounded-lg bg-ink-800 px-2 py-2.5">
+                <p className="tnum font-display text-[18px] font-bold text-fog-100">{list.length}</p>
+                <p className="text-[10px] font-medium uppercase tracking-wide text-fog-500">Monitored</p>
+              </div>
+              <div className="rounded-lg bg-ink-800 px-2 py-2.5">
+                <p className="tnum font-display text-[18px] font-bold text-critical">{counts.CRITICAL}</p>
+                <p className="text-[10px] font-medium uppercase tracking-wide text-fog-500">Critical</p>
+              </div>
+              <div className="rounded-lg bg-ink-800 px-2 py-2.5">
+                <p className="tnum font-display text-[18px] font-bold text-high">{counts.HIGH}</p>
+                <p className="text-[10px] font-medium uppercase tracking-wide text-fog-500">High</p>
+              </div>
+            </div>
+            <p className="mt-3 text-[12px] leading-relaxed text-fog-400">
+              The assistant re-reads this board on every question, so its answers track
+              deterioration as it happens — it never answers from a stale snapshot.
+            </p>
+          </div>
+
+          <div className="panel px-4 py-4">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-fog-500">
+              Highest risk now
+            </p>
+            <div className="mt-2 divide-y divide-line/70">
+              {topRisk.map((p) => (
+                <button
+                  key={p.display_id}
+                  onClick={() => ask(p.display_id)}
+                  className="flex w-full items-center gap-2 py-2 text-left"
+                >
+                  <span className="text-[12.5px] font-semibold text-fog-100">{p.bed}</span>
+                  <span className="text-[11.5px] text-fog-500">{p.display_id}</span>
+                  <span className="ml-auto flex items-center gap-2">
+                    <span className="tnum text-[13px] font-bold text-fog-100">{Math.round(p.risk)}%</span>
+                    <RiskBadge level={p.risk_level} />
+                  </span>
+                </button>
+              ))}
+            </div>
+            <p className="mt-1 text-[11px] text-fog-500">Tap a patient to brief the assistant on them.</p>
+          </div>
+
+          <div className="panel px-4 py-4">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-fog-500">
+              When the trained model lands
+            </p>
+            <p className="mt-2 text-[12px] leading-relaxed text-fog-400">
+              This chat is the model's future home. The trained model will plug into the
+              same conversation — same bed/patient/unit questions — and add learned
+              trajectory reasoning and SHAP-backed explanations on top of the live board.
+              Until it is connected, answers come from the live board and DEMO-RISK-v1,
+              and this panel will keep saying so.
+            </p>
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}
