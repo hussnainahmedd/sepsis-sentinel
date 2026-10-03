@@ -15,6 +15,7 @@ import Analytics from "./pages/Analytics";
 import Integration from "./pages/Integration";
 import Research from "./pages/Research";
 import SystemPage from "./pages/SystemPage";
+import Assistant from "./pages/Assistant";
 
 function useBootstrap() {
   const setPatients = useClinicalStore((s) => s.setPatients);
@@ -125,6 +126,7 @@ export default function App() {
                 <Route path="/patients" element={<Patients />} />
                 <Route path="/patients/:id" element={<PatientDetail />} />
                 <Route path="/alerts" element={<Alerts />} />
+                <Route path="/assistant" element={<Assistant />} />
                 <Route path="/analytics" element={<Analytics />} />
                 <Route path="/integration" element={<Integration />} />
                 <Route path="/research" element={<Research />} />
