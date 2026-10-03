@@ -39,7 +39,7 @@ export function ExplainPanel({ patient }: { patient: Patient }) {
               const DirIcon =
                 c.direction === "up" ? ArrowUpRight : c.direction === "down" ? ArrowDownRight : Minus;
               const barColor =
-                c.severity === "high" ? "#c22e22" : c.severity === "moderate" ? "#bc4c08" : "#17808f";
+                c.severity === "high" ? "#c22e22" : c.severity === "moderate" ? "#bc4c08" : "#0d7038";
               return (
                 <li key={c.key}>
                   <div className="flex items-center gap-2 text-[13px]">
