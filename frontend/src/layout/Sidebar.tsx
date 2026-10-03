@@ -1,7 +1,7 @@
 import { NavLink } from "react-router-dom";
 import {
   Activity, BarChart3, BellRing, FlaskConical, LayoutDashboard,
-  Server, Users, Workflow,
+  MessagesSquare, Server, Users, Workflow,
 } from "lucide-react";
 import { useClinicalStore } from "../stores/clinicalStore";
 import { cn } from "../utils/cn";
@@ -13,6 +13,7 @@ const NAV_GROUPS = [
       { to: "/", label: "Command Center", icon: LayoutDashboard, end: true },
       { to: "/patients", label: "Patients", icon: Users },
       { to: "/alerts", label: "Alerts", icon: BellRing, badge: true },
+      { to: "/assistant", label: "Assistant", icon: MessagesSquare },
     ],
   },
   {
