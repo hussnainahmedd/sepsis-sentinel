@@ -3,9 +3,9 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, Depends, HTTPException, Request
 
+from app.core.security import limiter, require_demo_token
 from app.database.db import SessionLocal, get_session
 from app.models.tables import (Alert, AuditLog, Observation, Patient,
                                RiskPrediction, SimulationSession)
@@ -96,8 +96,9 @@ async def resume(session: Session = Depends(get_session)):
     return sim_status_payload()
 
 
-@router.post("/reset")
-async def reset():
+@router.post("/reset", dependencies=[Depends(require_demo_token)])
+@limiter.limit("20/minute")
+async def reset(request: Request):
     """Full deterministic reset: wipe, reseed, regenerate history."""
     was_mode = hospital.mode
     speed = hospital.minutes_per_tick
@@ -114,8 +115,9 @@ async def reset():
     return sim_status_payload()
 
 
-@router.post("/demo/start")
-async def demo_start():
+@router.post("/demo/start", dependencies=[Depends(require_demo_token)])
+@limiter.limit("20/minute")
+async def demo_start(request: Request):
     """EVENT DEMO MODE: fresh reset, 240x clinical time, showcase patient
     armed. The full deterioration arc plays in ~60–90 real seconds."""
     session = SessionLocal()
@@ -144,8 +146,9 @@ async def demo_stop(session: Session = Depends(get_session)):
     return sim_status_payload()
 
 
-@router.post("/deteriorate/{patient_id}")
-async def deteriorate(patient_id: str,
+@router.post("/deteriorate/{patient_id}", dependencies=[Depends(require_demo_token)])
+@limiter.limit("20/minute")
+async def deteriorate(request: Request, patient_id: str,
                       session: Session = Depends(get_session)):
     sim = hospital.patients.get(patient_id.upper())
     if sim is None:
