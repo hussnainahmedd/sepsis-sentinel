@@ -13,6 +13,9 @@ from datetime import datetime
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from slowapi import _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+from slowapi.middleware import SlowAPIMiddleware
 
 from app.api import alerts as alerts_api
 from app.api import dashboard as dashboard_api
@@ -20,6 +23,7 @@ from app.api import patients as patients_api
 from app.api import simulation as simulation_api
 from app.api import system as system_api
 from app.core.config import PROTOTYPE_LABEL
+from app.core.security import limiter, warn_if_unprotected
 from app.database.db import SessionLocal, init_db
 from app.services import clinical_loop
 from app.simulator.engine import hospital
@@ -75,6 +79,7 @@ async def _engine_loop() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    warn_if_unprotected()
     init_db()
     session = SessionLocal()
     try:
@@ -124,6 +129,11 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Rate limiting (per client IP). Hot demo endpoints carry their own limits.
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+app.add_middleware(SlowAPIMiddleware)
 
 app.include_router(patients_api.router)
 app.include_router(alerts_api.router)
