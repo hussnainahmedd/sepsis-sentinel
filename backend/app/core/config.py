@@ -87,6 +87,9 @@ class Settings:
         )
     )
     cors_origins: list[str] = field(default_factory=lambda: _cors_origins())
+    # Demo write-guard. When set, destructive demo endpoints require the
+    # token (X-Demo-Token header or Bearer). Unset = open (local dev only).
+    demo_token: str = field(default_factory=lambda: os.getenv("DEMO_TOKEN", ""))
     risk_thresholds: RiskThresholds = field(default_factory=RiskThresholds)
     alert_rules: AlertRules = field(default_factory=AlertRules)
     simulation: SimulationConfig = field(default_factory=SimulationConfig)
