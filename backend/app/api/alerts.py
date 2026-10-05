@@ -1,10 +1,11 @@
 """Alert endpoints."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from app.alerts.engine import acknowledge_alert, escalate_alert, serialize_alert
+from app.core.security import limiter, require_demo_token
 from app.database.db import get_session
 from app.models.tables import Alert, Patient
 from app.schemas.contracts import AcknowledgeRequest
@@ -37,8 +38,9 @@ def get_alert(alert_id: int, session: Session = Depends(get_session)):
     return _serialize(session, alert)
 
 
-@router.post("/{alert_id}/acknowledge")
-async def acknowledge(alert_id: int, body: AcknowledgeRequest,
+@router.post("/{alert_id}/acknowledge", dependencies=[Depends(require_demo_token)])
+@limiter.limit("60/minute")
+async def acknowledge(request: Request, alert_id: int, body: AcknowledgeRequest,
                       session: Session = Depends(get_session)):
     alert = acknowledge_alert(session, alert_id, body.actor,
                               hospital.sim_now)
@@ -52,8 +54,9 @@ async def acknowledge(alert_id: int, body: AcknowledgeRequest,
     return payload
 
 
-@router.post("/{alert_id}/escalate")
-async def escalate(alert_id: int, body: AcknowledgeRequest,
+@router.post("/{alert_id}/escalate", dependencies=[Depends(require_demo_token)])
+@limiter.limit("60/minute")
+async def escalate(request: Request, alert_id: int, body: AcknowledgeRequest,
                    session: Session = Depends(get_session)):
     alert = escalate_alert(session, alert_id, body.actor, hospital.sim_now)
     if alert is None:
