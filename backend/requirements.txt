@@ -13,3 +13,6 @@ psycopg[binary]>=3.1
 # Development / tests
 pytest>=8.0
 httpx>=0.27
+
+# Security: per-IP rate limiting for public demo endpoints.
+slowapi>=0.1.9
