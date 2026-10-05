@@ -1,20 +1,13 @@
-# dependencies & build output
-node_modules/
-dist/
-.venv/
-__pycache__/
-*.pyc
-
-# local databases (SQLite event mode)
+# Local dev databases (never commit)
 *.db
 *.db-wal
 *.db-shm
-
-# secrets / local env
+# Envs & deps
+.venv/
+venv/
+node_modules/
+__pycache__/
+*.pyc
+# Secrets
 .env
 .env.local
-
-# editor / OS
-.vscode/
-.idea/
-.DS_Store
