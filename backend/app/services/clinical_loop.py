@@ -6,6 +6,8 @@ exactly the pipeline that keeps running afterwards.
 """
 from __future__ import annotations
 
+import logging
+
 from sqlalchemy.orm import Session
 
 from app.alerts.engine import evaluate_alerts, serialize_alert
@@ -13,6 +15,9 @@ from app.core.config import settings
 from app.models.tables import Patient
 from app.services import risk_service, v1_pipeline
 from app.simulator.engine import VirtualHospital
+
+# TEMPORARY DIAGNOSTIC (V1DBG): zero-row production trace. Remove after diagnosis.
+log = logging.getLogger("sepsis.v1")
 
 # Stage 3: last V1 clinical hour already pushed per patient over the WS
 # stream. The database is the source of truth; this only suppresses
@@ -109,7 +114,11 @@ def run_pass(session: Session, hospital: VirtualHospital,
                 "patient_id": patient.display_id,
                 "payload": serialize_alert(alert, patient),
             })
+    # TEMPORARY DIAGNOSTIC (V1DBG): zero-row production trace. Remove after diagnosis.
+    # Surrounds the existing outer commit; commit behavior unchanged.
+    log.warning("V1DBG before_outer_commit risk_model_mode=%s", settings.risk_model_mode)
     session.commit()
+    log.warning("V1DBG after_outer_commit risk_model_mode=%s", settings.risk_model_mode)
     return events
 
 

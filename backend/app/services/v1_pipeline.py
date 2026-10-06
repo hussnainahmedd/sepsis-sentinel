@@ -234,6 +234,9 @@ def score_due_hours(
 
     events: list[dict] = []
     for hour in sorted(due):
+        # TEMPORARY DIAGNOSTIC (V1DBG): zero-row production trace. Remove after diagnosis.
+        log.warning("V1DBG due_hour_selected patient_id=%s clinical_hour=%s model_version=%s",
+                    patient.id, hour, V1_VERSION)
         boundary = hour_boundary(admission, hour)
         context, _assumptions = simulator_context(
             patient.age_group, patient.sex, boundary, admission
@@ -242,6 +245,10 @@ def score_due_hours(
             hourly_rows[: hour + 1], context, feature_columns
         )
         raw_score, calibrated = predictor(vector)
+        # TEMPORARY DIAGNOSTIC (V1DBG): zero-row production trace. Remove after diagnosis.
+        log.warning("V1DBG prediction_completed patient_id=%s clinical_hour=%s model_version=%s "
+                    "raw_score=%s calibrated_probability=%s",
+                    patient.id, hour, V1_VERSION, raw_score, calibrated)
 
         prev = (
             session.query(V1HourlyPrediction)
@@ -253,6 +260,9 @@ def score_due_hours(
             .first()
         )
         state = apply_policy(prev, raw_score)
+        # TEMPORARY DIAGNOSTIC (V1DBG): zero-row production trace. Remove after diagnosis.
+        log.warning("V1DBG policy_completed patient_id=%s clinical_hour=%s model_version=%s",
+                    patient.id, hour, V1_VERSION)
 
         row = V1HourlyPrediction(
             patient_id=patient.id,
@@ -264,9 +274,15 @@ def score_due_hours(
             **state,
         )
         try:
+            # TEMPORARY DIAGNOSTIC (V1DBG): zero-row production trace. Remove after diagnosis.
+            log.warning("V1DBG before_add patient_id=%s clinical_hour=%s model_version=%s",
+                        patient.id, hour, V1_VERSION)
             with session.begin_nested():
                 session.add(row)
                 session.flush()
+            # TEMPORARY DIAGNOSTIC (V1DBG): zero-row production trace. Remove after diagnosis.
+            log.warning("V1DBG after_flush patient_id=%s clinical_hour=%s model_version=%s row_id=%s",
+                        patient.id, hour, V1_VERSION, row.id)
         except IntegrityError as exc:
             # Already scored (concurrent pass) — idempotent no-op.
             # Logged, never silent: a persistent stream of these in
