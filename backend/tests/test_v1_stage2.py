@@ -424,3 +424,56 @@ def test_v1_alert_resolves_when_signal_clears(db):
                                 predictor=stub_predictor([0.20]))
     assert v1_alerts(db, p)[0].status == "RESOLVED"
     assert any(e["type"] == "alert.resolved" for e in events)
+
+
+# ---------------------------------------------------------------------------
+# R. IntegrityError on V1 insert must be LOGGED, never silently swallowed
+# ---------------------------------------------------------------------------
+def test_r_v1_insert_integrity_error_is_logged(db, caplog, monkeypatch):
+    """Regression (production 2026-10-07): V1 inserts were failing silently.
+
+    The savepoint-guarded insert in score_due_hours catches IntegrityError
+    for idempotent rescoring. If the insert fails for a REAL reason, the
+    failure must be logged with patient/hour/version/error context instead
+    of vanishing. Behavior is otherwise unchanged: skip, no raise.
+    """
+    import logging
+
+    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.orm import Session as SASession
+
+    p = make_patient(db)
+    seed_vitals(db, p, hours=1, values=const_vitals(80.0))
+
+    real_flush = SASession.flush
+
+    def boom_flush(self):
+        if any(isinstance(o, V1HourlyPrediction) for o in self.new):
+            raise IntegrityError(
+                "INSERT INTO v1_hourly_predictions",
+                {},
+                Exception(
+                    'duplicate key value violates unique constraint '
+                    '"uq_v1_pred_patient_hour_version"'
+                ),
+            )
+        return real_flush(self)
+
+    monkeypatch.setattr(SASession, "flush", boom_flush)
+
+    with caplog.at_level(logging.WARNING, logger="sepsis.v1"):
+        events = vp.score_due_hours(
+            db, p, ADMISSION + timedelta(hours=1, minutes=1),
+            predictor=stub_predictor([0.79]),
+        )
+
+    assert events == []            # unchanged behavior: skip, do not raise
+    assert v1_rows(db, p) == []    # nothing persisted
+
+    recs = [r for r in caplog.records if r.name == "sepsis.v1"]
+    assert len(recs) == 1          # exactly one log record per failed hour
+    msg = recs[0].getMessage()
+    assert f"patient_id={p.id}" in msg
+    assert "clinical_hour=0" in msg
+    assert f"model_version={vp.V1_VERSION}" in msg
+    assert "uq_v1_pred_patient_hour_version" in msg

@@ -35,6 +35,7 @@ Research prototype only. Not for clinical use.
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -56,6 +57,8 @@ from app.services.v1_features import (
     simulator_context,
 )
 from app.simulator.engine import BACKFILL_MINUTES
+
+log = logging.getLogger("sepsis.v1")
 
 V1_VERSION = "SEPSIS-SENTINEL-V1"
 RAW_THRESHOLD = 0.60
@@ -264,8 +267,16 @@ def score_due_hours(
             with session.begin_nested():
                 session.add(row)
                 session.flush()
-        except IntegrityError:
+        except IntegrityError as exc:
             # Already scored (concurrent pass) — idempotent no-op.
+            # Logged, never silent: a persistent stream of these in
+            # production means V1 inserts are failing for a real reason
+            # (not idempotent rescoring) and must be investigated.
+            log.warning(
+                "V1 prediction insert IntegrityError "
+                "patient_id=%s clinical_hour=%s model_version=%s error=%s",
+                patient.id, hour, V1_VERSION, getattr(exc, "orig", exc),
+            )
             continue
 
         if state["persistent_alert_state"]:
