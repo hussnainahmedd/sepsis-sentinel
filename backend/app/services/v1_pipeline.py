@@ -63,6 +63,11 @@ log = logging.getLogger("sepsis.v1")
 V1_VERSION = "SEPSIS-SENTINEL-V1"
 RAW_THRESHOLD = 0.60
 PERSISTENCE_HOURS = 2
+# Maximum due clinical hours scored per patient per clinical pass, oldest
+# first. Bounds catch-up work when V1 is enabled on a running simulation so
+# each pass commits promptly; a large backlog drains over successive passes.
+# Steady state (0-1 due hours per pass) is unaffected.
+MAX_V1_DUE_HOURS_PER_PASS = 6
 V1_ALERT_TRIGGER_PREFIX = "V1_PERSISTENT_RISK"
 # Stage-2 design decision (documented): V1 persistent alerts surface at
 # HIGH severity — a validated 2-hour early-warning signal, not a crash
@@ -200,9 +205,11 @@ def score_due_hours(
     sim_now: datetime,
     predictor=None,
 ) -> list[dict]:
-    """Score every completed clinical hour lacking a V1 prediction.
+    """Score completed clinical hours lacking a V1 prediction, oldest first.
 
-    Returns alert events in the same shape as the DEMO alert engine:
+    At most MAX_V1_DUE_HOURS_PER_PASS due hours are scored per patient per
+    pass; a larger backlog drains over successive passes, each committing
+    promptly. Returns alert events in the same shape as the DEMO alert engine:
     {"type": "alert.created"|"alert.resolved", "alert": Alert}.
     Idempotent: pre-checks plus the UNIQUE(patient_id, clinical_hour,
     model_version) constraint (savepoint-guarded) make re-runs safe.
@@ -225,6 +232,8 @@ def score_due_hours(
     due = [h for h in range(0, current_idx) if h not in scored]
     if not due:
         return []
+    # Oldest-first, bounded per pass (see MAX_V1_DUE_HOURS_PER_PASS).
+    due = due[:MAX_V1_DUE_HOURS_PER_PASS]
 
     predictor = predictor or _default_predictor
     feature_columns = _feature_columns()
@@ -234,9 +243,6 @@ def score_due_hours(
 
     events: list[dict] = []
     for hour in sorted(due):
-        # TEMPORARY DIAGNOSTIC (V1DBG): zero-row production trace. Remove after diagnosis.
-        log.warning("V1DBG due_hour_selected patient_id=%s clinical_hour=%s model_version=%s",
-                    patient.id, hour, V1_VERSION)
         boundary = hour_boundary(admission, hour)
         context, _assumptions = simulator_context(
             patient.age_group, patient.sex, boundary, admission
@@ -245,10 +251,6 @@ def score_due_hours(
             hourly_rows[: hour + 1], context, feature_columns
         )
         raw_score, calibrated = predictor(vector)
-        # TEMPORARY DIAGNOSTIC (V1DBG): zero-row production trace. Remove after diagnosis.
-        log.warning("V1DBG prediction_completed patient_id=%s clinical_hour=%s model_version=%s "
-                    "raw_score=%s calibrated_probability=%s",
-                    patient.id, hour, V1_VERSION, raw_score, calibrated)
 
         prev = (
             session.query(V1HourlyPrediction)
@@ -260,9 +262,6 @@ def score_due_hours(
             .first()
         )
         state = apply_policy(prev, raw_score)
-        # TEMPORARY DIAGNOSTIC (V1DBG): zero-row production trace. Remove after diagnosis.
-        log.warning("V1DBG policy_completed patient_id=%s clinical_hour=%s model_version=%s",
-                    patient.id, hour, V1_VERSION)
 
         row = V1HourlyPrediction(
             patient_id=patient.id,
@@ -274,15 +273,9 @@ def score_due_hours(
             **state,
         )
         try:
-            # TEMPORARY DIAGNOSTIC (V1DBG): zero-row production trace. Remove after diagnosis.
-            log.warning("V1DBG before_add patient_id=%s clinical_hour=%s model_version=%s",
-                        patient.id, hour, V1_VERSION)
             with session.begin_nested():
                 session.add(row)
                 session.flush()
-            # TEMPORARY DIAGNOSTIC (V1DBG): zero-row production trace. Remove after diagnosis.
-            log.warning("V1DBG after_flush patient_id=%s clinical_hour=%s model_version=%s row_id=%s",
-                        patient.id, hour, V1_VERSION, row.id)
         except IntegrityError as exc:
             # Already scored (concurrent pass) — idempotent no-op.
             # Logged, never silent: a persistent stream of these in

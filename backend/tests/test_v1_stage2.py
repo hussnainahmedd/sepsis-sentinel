@@ -471,12 +471,50 @@ def test_r_v1_insert_integrity_error_is_logged(db, caplog, monkeypatch):
     assert v1_rows(db, p) == []    # nothing persisted
 
     recs = [r for r in caplog.records if r.name == "sepsis.v1"]
-    # NOTE: temporary V1DBG trace markers also log on sepsis.v1; find the
-    # IntegrityError record specifically.
-    ie_recs = [r for r in recs if "IntegrityError" in r.getMessage()]
-    assert len(ie_recs) == 1      # the persistence failure is logged, not swallowed
-    msg = ie_recs[0].getMessage()
+    assert len(recs) == 1          # exactly one log record per failed hour
+    msg = recs[0].getMessage()
     assert f"patient_id={p.id}" in msg
     assert "clinical_hour=0" in msg
     assert f"model_version={vp.V1_VERSION}" in msg
     assert "uq_v1_pred_patient_hour_version" in msg
+
+
+# ---------------------------------------------------------------------------
+# S. Bounded backfill: at most MAX_V1_DUE_HOURS_PER_PASS due hours per pass
+# ---------------------------------------------------------------------------
+def test_s_v1_backlog_bounded_per_pass_oldest_first(db):
+    """A backlog larger than the per-pass cap drains oldest-first over passes.
+
+    Regression for the production incident (2026-10-07): an unbounded `due`
+    list made one clinical pass hold thousands of predictions in a single
+    transaction that never committed before the process was terminated, so
+    v1_hourly_predictions stayed empty forever. Bounding per-pass work lets
+    each pass commit promptly while the backlog drains over successive passes.
+    """
+    p = make_patient(db)
+    seed_vitals(db, p, hours=10, values=const_vitals(80.0))
+    sim_now = ADMISSION + timedelta(hours=10, minutes=1)  # 10 due hours: 0..9
+
+    # Pass 1: only the oldest MAX_V1_DUE_HOURS_PER_PASS hours are scored.
+    vp.score_due_hours(db, p, sim_now, predictor=stub_predictor([0.79]))
+    pass1_hours = sorted(r.clinical_hour for r in v1_rows(db, p))
+    assert pass1_hours == [0, 1, 2, 3, 4, 5]
+    # Policy engaged within the batch: hour 0 ELEVATED, hours 1-5 PERSISTENT.
+    rows1 = {r.clinical_hour: r for r in v1_rows(db, p)}
+    assert rows1[0].elevated_state is True and rows1[0].persistent_alert_state is False
+    assert all(rows1[h].persistent_alert_state is True for h in range(1, 6))
+
+    # Commit like the production outer commit; the second pass must observe
+    # the committed rows through the `scored` pre-check (fresh-session semantics).
+    db.commit()
+    db.expire_all()
+
+    # Pass 2: the remaining hours drain; nothing is re-scored.
+    vp.score_due_hours(db, p, sim_now, predictor=stub_predictor([0.79]))
+    all_hours = sorted(r.clinical_hour for r in v1_rows(db, p))
+    assert all_hours == list(range(10))
+    rows2 = {r.clinical_hour: r for r in v1_rows(db, p)}
+    # ELEVATED -> PERSISTENT continuity across the batch boundary: hour 6
+    # continues hour 5's committed streak (consecutive_positive_hours 6 -> 7).
+    assert rows2[6].consecutive_positive_hours == 7
+    assert rows2[6].persistent_alert_state is True
