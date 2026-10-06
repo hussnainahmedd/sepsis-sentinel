@@ -51,7 +51,32 @@ export interface Patient {
   contributors: Contributor[];
   last_update: string | null;
   model_version: string;
+  /** Latest frozen SEPSIS-SENTINEL-V1 hourly state. Null/absent until the
+   *  patient has a scored clinical hour — never 0% risk. Additive: the
+   *  existing DEMO fields above are unchanged. */
+  v1?: V1RiskState | null;
 }
+
+/** Mirror of backend V1RiskStateOut. raw_score is the XGBoost
+ *  binary:logistic decision score (0..1) — NOT a probability.
+ *  calibrated_probability is the frozen Platt output (0..1).
+ *  The locked threshold (0.60) applies to raw_score only. */
+export interface V1RiskState {
+  model_version: string;
+  clinical_hour: number;
+  clinical_timestamp: string;
+  raw_score: number;
+  calibrated_probability: number;
+  threshold_positive: boolean;
+  consecutive_positive_hours: number;
+  elevated_state: boolean;
+  persistent_alert_state: boolean;
+  threshold: number;
+}
+
+/** Attention state derived from the locked V1 policy — never from
+ *  arbitrary percentage bands. */
+export type V1Attention = "persistent" | "elevated" | "normal" | "awaiting";
 
 export interface Observation {
   timestamp: string;

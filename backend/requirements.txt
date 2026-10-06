@@ -16,3 +16,15 @@ httpx>=0.27
 
 # Security: per-IP rate limiting for public demo endpoints.
 slowapi>=0.1.9
+
+# Frozen V1 model (PhysioNet Challenge 2019, Experiment 6 XGBoost) — Stage 1.
+# Pinned to the frozen artifact environment (see
+# backend/app/ml/artifacts/sepsis_sentinel_v1/manifest.json): the Platt
+# calibrator was verified under scikit-learn 1.6.1 and the model was
+# serialized from xgboost 3.4.1. pandas is required for exact training
+# feature semantics (ffill / shift / rolling with ddof=1).
+xgboost==3.4.1
+scikit-learn==1.6.1
+numpy==2.1.3
+pandas==2.3.3
+joblib>=1.4.2

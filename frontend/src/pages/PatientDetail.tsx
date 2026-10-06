@@ -6,6 +6,7 @@ import { useClinicalStore } from "../stores/clinicalStore";
 import type { Observation, RiskPoint, TimelineEvent } from "../types/contracts";
 import { RiskTrajectoryChart, VitalChart } from "../components/charts";
 import { ExplainPanel } from "../components/ExplainPanel";
+import { V1Panel } from "../components/V1Status";
 import { Button, EmptyState, RiskBadge, Skeleton, TrendIndicator } from "../components/ui";
 import { fmtAgo, fmtClock, fmtVital, RISK_META } from "../utils/format";
 import { cn } from "../utils/cn";
@@ -127,7 +128,7 @@ export default function PatientDetail() {
                 <span className="text-[18px] text-fog-500">%</span>
               </p>
               <p className="mt-1 flex items-center justify-end gap-2 text-[11px] uppercase tracking-wider text-fog-500">
-                Sepsis risk <TrendIndicator direction={patient.trend_direction} delta={patient.risk_trend} />
+                Sepsis risk · demo score <TrendIndicator direction={patient.trend_direction} delta={patient.risk_trend} />
               </p>
             </div>
             <Button
@@ -243,6 +244,7 @@ export default function PatientDetail() {
         </div>
 
         <div className="space-y-4">
+          <V1Panel v1={patient.v1} />
           <ExplainPanel patient={patient} />
 
           {/* clinical timeline */}

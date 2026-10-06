@@ -9,12 +9,14 @@ from datetime import datetime
 
 from sqlalchemy import (
     JSON,
+    Boolean,
     DateTime,
     Float,
     ForeignKey,
     Index,
     Integer,
     String,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -72,6 +74,48 @@ class RiskPrediction(Base):
 
     __table_args__ = (
         Index("ix_risk_patient_time", "patient_id", "timestamp"),
+    )
+
+
+class V1HourlyPrediction(Base):
+    """One frozen V1 (SEPSIS-SENTINEL-V1) hourly assessment per patient.
+
+    raw_score is the XGBoost binary:logistic decision score (0..1) — NOT a
+    probability and NOT a percentage. calibrated_probability is the frozen
+    Platt output (0..1). The two live in separate columns and are never
+    conflated; the locked 0.60 threshold applies to raw_score only.
+
+    Idempotency: UNIQUE(patient_id, clinical_hour, model_version) — only
+    one V1 prediction may exist per patient + clinical hour + model version.
+    """
+
+    __tablename__ = "v1_hourly_predictions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    patient_id: Mapped[int] = mapped_column(
+        ForeignKey("patients.id"), index=True
+    )
+    clinical_hour: Mapped[int] = mapped_column(Integer)  # 0-based hour index from admission
+    clinical_timestamp: Mapped[datetime] = mapped_column(
+        DateTime, index=True
+    )  # assessment boundary = admission + (clinical_hour + 1) hours
+    raw_score: Mapped[float] = mapped_column(Float)
+    calibrated_probability: Mapped[float] = mapped_column(Float)
+    threshold_positive: Mapped[bool] = mapped_column(Boolean, default=False)
+    consecutive_positive_hours: Mapped[int] = mapped_column(Integer, default=0)
+    elevated_state: Mapped[bool] = mapped_column(Boolean, default=False)
+    persistent_alert_state: Mapped[bool] = mapped_column(Boolean, default=False)
+    model_version: Mapped[str] = mapped_column(
+        String(32), default="SEPSIS-SENTINEL-V1"
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "patient_id", "clinical_hour", "model_version",
+            name="uq_v1_pred_patient_hour_version",
+        ),
+        Index("ix_v1_pred_patient_hour", "patient_id", "clinical_hour"),
     )
 
 

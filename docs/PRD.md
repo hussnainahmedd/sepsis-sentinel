@@ -68,8 +68,8 @@ increase?") · `/alerts` · `/assistant` · `/analytics` · `/integration` ·
 ICU-07), patient ID (e.g. P-1047), unit round (ICU/Ward/Emergency), critical
 list, and alerts; re-reads the live patient store on every question (no
 invented numbers). UI labels the model slot *"Live board + DEMO-RISK-v1 ·
-trained model not connected yet"* — the slot the future trained model plugs
-into.
+SEPSIS-SENTINEL-V1 integrated, parallel mode (not primary yet)"* — the slot the
+frozen trained model plugs into.
 
 **Infrastructure**
 - Backend: FastAPI on Render (`sepsis-sentinel-backend.onrender.com`);
@@ -85,8 +85,12 @@ into.
 ## 4. Non-goals (explicitly out of scope)
 
 - Any clinical use, diagnosis, or treatment guidance
-- A trained ML model — the MIMIC-IV/XGBoost programme is a separate locked
-  plan; nothing is trained or claimed today
+- Presenting the frozen model as the live production scorer —
+  SEPSIS-SENTINEL-V1 (XGBoost, trained on the PhysioNet Computing in
+  Cardiology Challenge 2019 dataset — NOT MIMIC-IV; the older MIMIC-IV
+  research plan is superseded for the frozen V1) is integrated and can run in
+  parallel mode, but production default remains DEMO-RISK-v1 and cutover has
+  not occurred
 - User authentication — this is a public demo prototype, no login
 - Real notifications (WhatsApp/SMS/push) — routes are simulated
 - Multi-tenant data or real hospital integration (HL7/FHIR)

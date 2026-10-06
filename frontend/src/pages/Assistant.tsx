@@ -85,7 +85,7 @@ export default function Assistant() {
             Model slot
           </p>
           <p className="text-[12px] font-medium text-fog-300">
-            Live board + DEMO-RISK-v1 · <span className="text-moderate">trained model not connected yet</span>
+            Live board + DEMO-RISK-v1 · <span className="text-moderate">SEPSIS-SENTINEL-V1 integrated, parallel mode (not primary yet)</span>
           </p>
         </div>
       </div>
@@ -224,14 +224,14 @@ export default function Assistant() {
 
           <div className="panel px-4 py-4">
             <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-fog-500">
-              When the trained model lands
+              The trained model is integrated
             </p>
             <p className="mt-2 text-[12px] leading-relaxed text-fog-400">
-              This chat is the model's future home. The trained model will plug into the
-              same conversation — same bed/patient/unit questions — and add learned
-              trajectory reasoning and SHAP-backed explanations on top of the live board.
-              Until it is connected, answers come from the live board and DEMO-RISK-v1,
-              and this panel will keep saying so.
+              SEPSIS-SENTINEL-V1 (XGBoost, trained on the PhysioNet Challenge 2019
+              dataset) is integrated and can score hourly in parallel mode. Production
+              default remains DEMO-RISK-v1 — V1 cutover has not occurred. Until then,
+              answers come from the live board and DEMO-RISK-v1, and this panel will
+              keep saying so. Research Prototype — Not for Clinical Use.
             </p>
           </div>
         </aside>

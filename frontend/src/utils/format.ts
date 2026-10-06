@@ -46,3 +46,80 @@ export const RECOMMENDED_ACTION =
 
 export const DISCLAIMER =
   "This system provides clinical decision support and does not replace physician diagnosis.";
+
+/* ------------------------------------------------------------------ */
+/* SEPSIS SENTINEL V1 — safe risk communication (Stage 3).              */
+/*                                                                     */
+/* Two model outputs, never conflated:                                 */
+/*  - raw_score: XGBoost binary:logistic decision score (0..1).        */
+/*    Displayed ONLY as a technical score, NEVER as a percentage.      */
+/*  - calibrated_probability: frozen Platt output (0..1), shown as a   */
+/*    cautious "calibrated risk estimate", never as a diagnosis.       */
+/* Attention state comes from the locked policy (consecutive hourly    */
+/* positives), never from arbitrary percentage bands.                  */
+/* ------------------------------------------------------------------ */
+
+import type { ClinicalAlert, V1Attention, V1RiskState } from "../types/contracts";
+
+/** Calibrated model estimate as a cautious percentage: 0.032322… → "3.2%". */
+export function fmtCalibrated(p: number | null | undefined): string {
+  if (p === null || p === undefined || Number.isNaN(p)) return "—";
+  return `${(p * 100).toFixed(1)}%`;
+}
+
+/** Raw decision score as a technical value: 0.6 → "0.6000". NEVER a %. */
+export function fmtRawScore(r: number | null | undefined): string {
+  if (r === null || r === undefined || Number.isNaN(r)) return "—";
+  return r.toFixed(4);
+}
+
+/** Derive the attention state from the locked V1 policy state. */
+export function v1StateOf(v1: V1RiskState | null | undefined): V1Attention {
+  if (!v1) return "awaiting";
+  if (v1.persistent_alert_state) return "persistent";
+  if (v1.elevated_state) return "elevated";
+  return "normal";
+}
+
+export const V1_STATE_META: Record<
+  V1Attention,
+  { label: string; short: string; color: string; bg: string }
+> = {
+  persistent: {
+    label: "Persistent elevated risk",
+    short: "Persistent",
+    color: "#bc4c08",
+    bg: "rgba(217,108,27,0.12)",
+  },
+  elevated: {
+    label: "Elevated — 1 of 2 hourly assessments",
+    short: "Elevated",
+    color: "#b45309",
+    bg: "rgba(217,119,6,0.10)",
+  },
+  normal: {
+    label: "Normal V1 signal",
+    short: "Normal",
+    color: "#5b6b62",
+    bg: "rgba(120,135,128,0.10)",
+  },
+  awaiting: {
+    label: "Awaiting hourly V1 assessment",
+    short: "Awaiting assessment",
+    color: "#7a8791",
+    bg: "rgba(122,135,145,0.10)",
+  },
+};
+
+/** V1 persistent alerts are distinguishable by their trigger prefix. */
+export function isV1Alert(alert: Pick<ClinicalAlert, "trigger_reason">): boolean {
+  return alert.trigger_reason.startsWith("V1_PERSISTENT_RISK");
+}
+
+export const V1_PROTOTYPE_NOTE = "Research Prototype — Not for Clinical Use";
+
+export const V1_POLICY_WHY =
+  "Model score exceeded the frozen V1 decision threshold during 2 consecutive hourly assessments.";
+
+export const V1_ELEVATED_WHY =
+  "Model score exceeded the frozen V1 decision threshold in the latest hourly assessment (1 of 2 required for a persistent alert).";

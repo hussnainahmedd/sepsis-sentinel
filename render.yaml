@@ -15,6 +15,13 @@ services:
         sync: false
       - key: CORS_ORIGINS
         sync: false
+      # Python runtime pin (added for V1 Stage 1): the frozen V1 artifacts
+      # require scikit-learn==1.6.1 and xgboost==3.4.1, which publish
+      # binary wheels for Python <= 3.13. Pinning 3.12.x keeps `pip
+      # install -r requirements.txt` on wheels instead of failing to
+      # build from source on the free tier if Render's default moves on.
+      - key: PYTHON_VERSION
+        value: 3.12.10
       # Demo write-guard: when set, destructive demo endpoints
       # (/simulation/reset, /simulation/demo/start, /simulation/deteriorate/*,
       # /alerts/*/acknowledge, /alerts/*/escalate) require the token via the

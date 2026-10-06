@@ -5,8 +5,9 @@ import { useClinicalStore, sortPatients } from "../stores/clinicalStore";
 import { api } from "../services/api";
 import { PipelineStrip } from "../components/PipelineStrip";
 import { GroupedPatientCards } from "../components/PatientCards";
+import { V1Badge } from "../components/V1Status";
 import { Button, RiskBadge, StatCell, TrendIndicator } from "../components/ui";
-import { fmtAgo, RISK_META } from "../utils/format";
+import { fmtAgo, fmtCalibrated, RISK_META, v1StateOf } from "../utils/format";
 import { cn } from "../utils/cn";
 
 const UNITS = ["All Units", "ICU", "Emergency", "Medical Ward"];
@@ -29,6 +30,24 @@ export default function CommandCenter() {
   const filtered = unit === "All Units" ? list : list.filter((p) => p.unit === unit);
   const topRisk = useMemo(() => sortPatients(list).slice(0, 5), [list]);
   const recent = alerts.slice(0, 5);
+
+  // Stage 3: V1 attention ordering — persistent first, then elevated.
+  // DEMO sorting above is untouched; this is a separate, labeled signal.
+  const v1Attention = useMemo(() => {
+    const rank = { persistent: 0, elevated: 1 } as const;
+    return list
+      .filter((p) => {
+        const s = v1StateOf(p.v1);
+        return s === "persistent" || s === "elevated";
+      })
+      .sort((a, b) => rank[v1StateOf(a.v1) as "persistent" | "elevated"]
+        - rank[v1StateOf(b.v1) as "persistent" | "elevated"]);
+  }, [list]);
+  const v1Counts = useMemo(() => {
+    const c = { persistent: 0, elevated: 0, normal: 0, awaiting: 0 };
+    list.forEach((p) => c[v1StateOf(p.v1)]++);
+    return c;
+  }, [list]);
 
   const control = async (fn: () => Promise<unknown>) => {
     setBusy(true);
@@ -100,8 +119,61 @@ export default function CommandCenter() {
 
         {/* right rail */}
         <div className="space-y-4">
+          {/* Stage 3: V1 attention — policy-derived, separate from DEMO risk */}
+          <section className="panel p-4" aria-label="Sepsis Sentinel V1 attention">
+            <div className="flex items-baseline justify-between">
+              <h2 className="font-display text-[14px] font-semibold text-fog-100">
+                Sepsis Sentinel V1
+              </h2>
+              <span className="font-mono text-[10px] uppercase tracking-wider text-fog-500">
+                hourly model
+              </span>
+            </div>
+            <p className="mt-1 text-[11.5px] text-fog-500">
+              {v1Counts.persistent} persistent · {v1Counts.elevated} elevated ·{" "}
+              {v1Counts.awaiting} awaiting assessment
+            </p>
+            {v1Attention.length === 0 ? (
+              <p className="mt-3 text-[13px] text-fog-500">
+                No V1 threshold crossings right now.
+              </p>
+            ) : (
+              <ul className="mt-3 space-y-1">
+                {v1Attention.slice(0, 5).map((p) => (
+                  <li key={p.display_id}>
+                    <button
+                      onClick={() => navigate(`/patients/${p.display_id}`)}
+                      className="flex w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-ink-800"
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate text-[13px] font-medium text-fog-100">
+                          {p.bed} <span className="font-normal text-fog-500">{p.display_id}</span>
+                        </span>
+                        <span className="block text-[11px] text-fog-500">
+                          Calibrated estimate {fmtCalibrated(p.v1?.calibrated_probability)}
+                        </span>
+                      </span>
+                      <span className="ml-auto shrink-0">
+                        <V1Badge v1={p.v1} />
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="mt-3 border-t border-line/60 pt-2 text-[11px] leading-relaxed text-fog-500">
+              V1 scores once per clinical hour alongside DEMO-RISK-v1. Raw model
+              scores are never shown as percentages.
+            </p>
+          </section>
+
           <section className="panel p-4">
-            <h2 className="font-display text-[14px] font-semibold text-fog-100">Highest Risk</h2>
+            <div className="flex items-baseline justify-between">
+              <h2 className="font-display text-[14px] font-semibold text-fog-100">Highest Risk</h2>
+              <span className="font-mono text-[10px] uppercase tracking-wider text-fog-500">
+                Demo score
+              </span>
+            </div>
             <ul className="mt-3 space-y-1">
               {topRisk.map((p) => (
                 <li key={p.display_id}>

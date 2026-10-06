@@ -9,10 +9,12 @@ import { fmtVital, RECOMMENDED_ACTION } from "../utils/format";
  * It is deliberately deterministic: every number below is read from the
  * current patient/alert state, never invented.
  *
- * The trained model (MIMIC-IV / XGBoost programme) will take over this
- * same interface later — same questions in, grounded answers out — with
- * no change to the chat UI. Until then this service must never claim to
- * be the trained model.
+ * The frozen SEPSIS-SENTINEL-V1 model (XGBoost, trained on the PhysioNet
+ * Computing in Cardiology Challenge 2019 dataset) is integrated alongside
+ * DEMO-RISK-v1 and can score hourly in parallel mode. Production default
+ * remains DEMO-RISK-v1 — V1 cutover has not occurred. Until then this service
+ * answers from the live board and DEMO-RISK-v1 and must never claim to be
+ * the trained model.
  */
 
 export interface AssistantContext {

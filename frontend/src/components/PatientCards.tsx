@@ -3,6 +3,7 @@ import type { Patient } from "../types/contracts";
 import { sortPatients } from "../stores/clinicalStore";
 import { fmtAgo, fmtVital, RISK_META } from "../utils/format";
 import { RiskBadge, TrendIndicator } from "./ui";
+import { V1Badge } from "./V1Status";
 import { cn } from "../utils/cn";
 
 const UNIT_ORDER = ["ICU", "Emergency", "Medical Ward"] as const;
@@ -132,6 +133,13 @@ export function PatientCard({
             {v?.mean_arterial_pressure != null && ` · MAP ${fmtVital(v.mean_arterial_pressure)}`}
           </span>
           <span>Updated {fmtAgo(p.last_update, simTime)}</span>
+        </div>
+        {/* V1 hourly model state — compact, policy-derived */}
+        <div className="mt-2.5 flex items-center justify-between">
+          <span className="font-mono text-[10px] uppercase tracking-wider text-fog-500">
+            Sentinel V1
+          </span>
+          <V1Badge v1={p.v1} />
         </div>
       </div>
     </button>

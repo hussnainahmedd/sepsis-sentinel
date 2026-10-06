@@ -71,6 +71,10 @@ export const useClinicalStore = create<ClinicalState>((set) => ({
                 trend_direction: p.trend_direction,
                 contributors: p.contributors,
                 last_update: p.last_update,
+                // Stage 3: backend only sends `v1` when a new hourly V1
+                // prediction landed; an absent key means "no change".
+                // A present null clears back to "awaiting assessment".
+                v1: "v1" in p ? p.v1 ?? null : existing.v1 ?? null,
               },
             },
           };

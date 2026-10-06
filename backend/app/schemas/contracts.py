@@ -40,6 +40,26 @@ class LabOut(BaseModel):
     flag: str = "normal"          # normal / high / low
 
 
+class V1RiskStateOut(BaseModel):
+    """Latest frozen SEPSIS-SENTINEL-V1 hourly assessment for a patient.
+
+    raw_score is the XGBoost binary:logistic decision score (0..1) — NOT a
+    probability. calibrated_probability is the frozen Platt output (0..1).
+    The locked threshold (0.60) applies to raw_score only.
+    """
+
+    model_version: str = "SEPSIS-SENTINEL-V1"
+    clinical_hour: int
+    clinical_timestamp: datetime
+    raw_score: float
+    calibrated_probability: float
+    threshold_positive: bool = False
+    consecutive_positive_hours: int = 0
+    elevated_state: bool = False
+    persistent_alert_state: bool = False
+    threshold: float = 0.60
+
+
 class PatientOut(BaseModel):
     display_id: str
     bed: str
@@ -57,6 +77,9 @@ class PatientOut(BaseModel):
     contributors: list[ContributorOut] = Field(default_factory=list)
     last_update: datetime | None = None
     model_version: str = "DEMO-RISK-v1"
+    # Stage 3: latest frozen V1 hourly state (None until the patient has a
+    # scored clinical hour). Additive — existing DEMO fields unchanged.
+    v1: V1RiskStateOut | None = None
 
 
 class ObservationOut(BaseModel):

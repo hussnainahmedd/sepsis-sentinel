@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.core.config import DATA_LABEL, PROTOTYPE_LABEL
+from app.core.config import DATA_LABEL, PROTOTYPE_LABEL, settings
 from app.database.db import get_session
 from app.models.tables import AuditLog
 from app.simulator.engine import hospital
@@ -27,6 +27,7 @@ def health(session: Session = Depends(get_session)):
         "simulation": hospital.status,
         "websocket_clients": manager.connection_count,
         "prototype": PROTOTYPE_LABEL,
+        "risk_model_mode": settings.risk_model_mode,
     }
 
 

@@ -93,6 +93,22 @@ class Settings:
     risk_thresholds: RiskThresholds = field(default_factory=RiskThresholds)
     alert_rules: AlertRules = field(default_factory=AlertRules)
     simulation: SimulationConfig = field(default_factory=SimulationConfig)
+    # V1 activation strategy (Stage 2):
+    #   demo     — existing behavior only; V1 never scores (DEFAULT).
+    #   parallel — DEMO keeps powering frontend/alerts; V1 scores hourly and
+    #              persists its own predictions/policy state alongside.
+    #   v1       — reserved for eventual cutover after verification; for now
+    #              behaves like parallel (true V1-driven UI is Stage 3 work).
+    risk_model_mode: str = field(
+        default_factory=lambda: os.getenv("RISK_MODEL_MODE", "demo").strip().lower()
+    )
+
+    def __post_init__(self):
+        if self.risk_model_mode not in ("demo", "parallel", "v1"):
+            raise ValueError(
+                "RISK_MODEL_MODE must be one of demo|parallel|v1, "
+                f"got {self.risk_model_mode!r}"
+            )
 
 
 settings = Settings()

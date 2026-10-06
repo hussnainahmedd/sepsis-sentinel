@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.config import MODEL_VERSION
 from app.models.tables import Observation, Patient, RiskPrediction
 from app.services.risk_service import latest_prediction, risk_30m_ago
+from app.services.v1_pipeline import latest_v1_state
 
 VITAL_TYPES = ["heart_rate", "respiratory_rate", "systolic_bp", "diastolic_bp",
                "mean_arterial_pressure", "spo2", "temperature"]
@@ -119,6 +120,10 @@ def patient_snapshot(session: Session, patient: Patient,
         "contributors": contributors,
         "last_update": measured_at,
         "model_version": pred.model_version if pred else MODEL_VERSION,
+        # Stage 2: optional V1 hourly state for Stage-3 display. None until
+        # the patient has a scored clinical hour; the existing frontend
+        # ignores unknown keys.
+        "v1": latest_v1_state(session, patient.id),
     }
 
 

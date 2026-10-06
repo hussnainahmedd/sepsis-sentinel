@@ -9,9 +9,31 @@ from __future__ import annotations
 from sqlalchemy.orm import Session
 
 from app.alerts.engine import evaluate_alerts, serialize_alert
+from app.core.config import settings
 from app.models.tables import Patient
-from app.services import risk_service
+from app.services import risk_service, v1_pipeline
 from app.simulator.engine import VirtualHospital
+
+# Stage 3: last V1 clinical hour already pushed per patient over the WS
+# stream. The database is the source of truth; this only suppresses
+# repeated duplicate V1 payloads on ticks where no new hourly V1
+# prediction exists. Keyed by patient id -> clinical_hour (None = none).
+_last_v1_hour_sent: dict[int, int | None] = {}
+
+
+def _v1_ws_state(session: Session, patient: Patient) -> dict | None:
+    """V1 state to include in the patient.updated WS envelope, or None.
+
+    Returns the latest V1 state only when a NEW hourly prediction landed
+    since the last broadcast for this patient; otherwise None (the
+    frontend keeps its last-known state). Absent key = "no change".
+    """
+    latest = v1_pipeline.latest_v1_state(session, patient.id)
+    latest_hour = latest["clinical_hour"] if latest else None
+    if latest_hour != _last_v1_hour_sent.get(patient.id):
+        _last_v1_hour_sent[patient.id] = latest_hour
+        return latest
+    return None
 
 
 def run_pass(session: Session, hospital: VirtualHospital,
@@ -26,6 +48,25 @@ def run_pass(session: Session, hospital: VirtualHospital,
         patient = session.get(Patient, upd["db_id"])
         if patient is None:
             continue
+        # Stage 2: frozen V1 hourly scoring. Gated by RISK_MODEL_MODE:
+        # "demo" (default) skips V1 entirely; "parallel"/"v1" score each
+        # completed clinical hour idempotently. V1 never runs per-tick —
+        # score_due_hours no-ops once the current hour is scored.
+        # ("v1" currently mirrors "parallel"; true V1-driven UI cutover
+        # is Stage 3 work.)
+        v1_state: dict | None = None
+        if settings.risk_model_mode in ("parallel", "v1"):
+            for alert_event in v1_pipeline.score_due_hours(session, patient, now):
+                alert = alert_event["alert"]
+                events.append({
+                    "type": alert_event["type"], "timestamp": now,
+                    "patient_id": patient.display_id,
+                    "payload": serialize_alert(alert, patient),
+                })
+            # Stage 3: push V1 state over the existing patient.updated
+            # envelope, but only when a NEW hourly prediction landed —
+            # the frontend keeps its last-known V1 state otherwise.
+            v1_state = _v1_ws_state(session, patient)
         evaluation = risk_service.evaluate_patient(session, patient, now)
         risk_prev = risk_service.risk_30m_ago(session, patient.id, now)
         trend = evaluation["risk"] - risk_prev if risk_prev is not None else 0.0
@@ -52,6 +93,10 @@ def run_pass(session: Session, hospital: VirtualHospital,
             "contributors": evaluation["contributors"],
             "last_update": now,
         }
+        # Stage 3: v1 key present only when a new hourly V1 prediction
+        # landed this pass; absent = "no change, keep existing state".
+        if v1_state is not None:
+            payload["v1"] = v1_state
         events.append({
             "type": "patient.updated", "timestamp": now,
             "patient_id": patient.display_id, "payload": payload,

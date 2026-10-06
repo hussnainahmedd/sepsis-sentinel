@@ -4,6 +4,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import type { Patient } from "../types/contracts";
 import { fmtAgo, fmtVital, RISK_META } from "../utils/format";
 import { RiskBadge, RiskMeter, TrendIndicator } from "./ui";
+import { V1Badge } from "./V1Status";
 import { cn } from "../utils/cn";
 
 type SortKey = "risk" | "heart_rate" | "bed";
@@ -85,6 +86,7 @@ export function PatientTable({
             {header("SpO₂")}
             {header("Temp")}
             {header("Sepsis Risk", "risk")}
+            {header("Sentinel V1")}
             {header("Trend")}
             {header("Updated")}
             {header("Status")}
@@ -130,6 +132,9 @@ export function PatientTable({
                 )}
                 <td className="px-3 py-2.5">
                   <RiskMeter risk={p.risk} level={p.risk_level} />
+                </td>
+                <td className="px-3 py-2.5">
+                  <V1Badge v1={p.v1} />
                 </td>
                 <td className="px-3 py-2.5">
                   <TrendIndicator direction={p.trend_direction} delta={p.risk_trend} />
