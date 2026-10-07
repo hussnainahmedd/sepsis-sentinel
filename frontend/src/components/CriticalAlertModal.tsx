@@ -1,8 +1,8 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { AlertTriangle, CheckCircle2, X } from "lucide-react";
-import { api } from "../services/api";
+import { api, demoErrorMessage } from "../services/api";
 import { useClinicalStore } from "../stores/clinicalStore";
 import { fmtAgo, fmtVital, RECOMMENDED_ACTION } from "../utils/format";
 import { useAnimatedNumber } from "./ui";
@@ -17,6 +17,7 @@ export function CriticalAlertModal() {
   const simTime = useClinicalStore((s) => s.sim?.sim_time ?? null);
   const presentAlert = useClinicalStore((s) => s.presentAlert);
   const markSeen = useClinicalStore((s) => s.markAlertSeen);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const alert = alerts.find((a) => a.id === presentingId) ?? null;
   const patient = alert ? patients[alert.patient_id] : null;
@@ -36,13 +37,17 @@ export function CriticalAlertModal() {
   };
 
   const act = async (fn: () => Promise<unknown>, after?: () => void) => {
+    setActionError(null);
     try {
       await fn();
-    } finally {
-      markSeen(alert.id);
-      presentAlert(null);
-      after?.();
+    } catch (e) {
+      // Keep the modal open so the failure is visible instead of vanishing.
+      setActionError(demoErrorMessage(e));
+      return;
     }
+    markSeen(alert.id);
+    presentAlert(null);
+    after?.();
   };
 
   const v = patient?.vitals;
@@ -179,6 +184,14 @@ export function CriticalAlertModal() {
                 Escalate to Rapid Response
               </button>
             </div>
+            {actionError && (
+              <p
+                aria-live="polite"
+                className="mt-3 rounded-lg border border-critical/40 bg-critical/10 px-3 py-2 text-center text-[12.5px] leading-relaxed text-fog-200"
+              >
+                {actionError}
+              </p>
+            )}
             <p className="mt-4 text-center text-[11px] text-fog-500">
               Research Prototype — Not for Clinical Use · All alerts and notifications are simulated
             </p>

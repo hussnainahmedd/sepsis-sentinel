@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { BellRing, Pause, Play, RotateCcw, Zap } from "lucide-react";
 import { useClinicalStore, sortPatients } from "../stores/clinicalStore";
-import { api } from "../services/api";
+import { api, demoErrorMessage } from "../services/api";
 import { PipelineStrip } from "../components/PipelineStrip";
 import { GroupedPatientCards } from "../components/PatientCards";
 import { V1Badge } from "../components/V1Status";
@@ -19,6 +19,7 @@ export default function CommandCenter() {
   const navigate = useNavigate();
   const [unit, setUnit] = useState("All Units");
   const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
   const list = useMemo(() => Object.values(patients), [patients]);
   const counts = useMemo(() => {
@@ -49,10 +50,14 @@ export default function CommandCenter() {
     return c;
   }, [list]);
 
-  const control = async (fn: () => Promise<unknown>) => {
+  const control = async (fn: () => Promise<unknown>, okMsg: string) => {
     setBusy(true);
+    setNotice(null);
     try {
       await fn();
+      setNotice({ kind: "ok", text: okMsg });
+    } catch (e) {
+      setNotice({ kind: "err", text: demoErrorMessage(e) });
     } finally {
       setBusy(false);
     }
@@ -240,25 +245,37 @@ export default function CommandCenter() {
             </p>
             <div className="mt-3 grid grid-cols-2 gap-2">
               <Button variant="primary" disabled={busy}
-                onClick={() => control(() => api.demoStart())}>
+                onClick={() => control(() => api.demoStart(), "Event demo started.")}>
                 <Zap size={14} /> Start Demo
               </Button>
               {sim?.status === "RUNNING" ? (
-                <Button disabled={busy} onClick={() => control(() => api.simPause())}>
+                <Button disabled={busy} onClick={() => control(() => api.simPause(), "Simulation paused.")}>
                   <Pause size={14} /> Pause
                 </Button>
               ) : (
-                <Button disabled={busy} onClick={() => control(() => api.simResume())}>
+                <Button disabled={busy} onClick={() => control(() => api.simResume(), "Simulation resumed.")}>
                   <Play size={14} /> Resume
                 </Button>
               )}
-              <Button disabled={busy} onClick={() => control(() => api.deteriorate("P-1047"))}>
+              <Button disabled={busy} onClick={() => control(() => api.deteriorate("P-1047"), "Deterioration triggered for P-1047.")}>
                 <Zap size={14} /> Deteriorate P-1047
               </Button>
-              <Button disabled={busy} onClick={() => control(() => api.simReset())}>
+              <Button disabled={busy} onClick={() => control(() => api.simReset(), "Demo reset complete.")}>
                 <RotateCcw size={14} /> Reset Demo
               </Button>
             </div>
+            {notice && (
+              <p
+                aria-live="polite"
+                className={`mt-2.5 rounded-lg border px-3 py-2 text-[12px] leading-relaxed ${
+                  notice.kind === "ok"
+                    ? "border-low/40 bg-low/10 text-fog-200"
+                    : "border-critical/40 bg-critical/10 text-fog-200"
+                }`}
+              >
+                {notice.text}
+              </p>
+            )}
             {sim?.mode === "EVENT_DEMO" && (
               <p className="mt-2.5 text-[11px] font-medium text-moderate">
                 Event Demo Mode active · 240× clinical time

@@ -1,16 +1,74 @@
 import { useEffect, useState } from "react";
-import { Pause, Play, RotateCcw, Zap } from "lucide-react";
-import { api } from "../services/api";
+import { KeyRound, Pause, Play, RotateCcw, Zap } from "lucide-react";
+import { api, demoErrorMessage } from "../services/api";
+import {
+  clearDemoToken, hasDemoToken, setDemoToken,
+} from "../services/demoToken";
 import { useClinicalStore } from "../stores/clinicalStore";
 import type { SystemStatus } from "../types/contracts";
 import { Button, EmptyState, Skeleton } from "../components/ui";
 import { fmtClock } from "../utils/format";
+
+/** Demo Access: password-style token entry for protected demo controls.
+ *  The token lives in sessionStorage only and is never displayed back. */
+function DemoAccessPanel() {
+  const [draft, setDraft] = useState("");
+  const [saved, setSaved] = useState(hasDemoToken());
+  const [msg, setMsg] = useState<string | null>(null);
+
+  const save = () => {
+    if (setDemoToken(draft)) {
+      setSaved(true);
+      setDraft("");
+      setMsg("Demo access token saved for this browser session.");
+    } else {
+      setMsg("Enter a token value first.");
+    }
+  };
+  const clear = () => {
+    clearDemoToken();
+    setSaved(false);
+    setDraft("");
+    setMsg("Demo access token removed.");
+  };
+
+  return (
+    <section className="panel p-5">
+      <h2 className="flex items-center gap-2 font-display text-[15px] font-semibold text-fog-100">
+        <KeyRound size={15} /> Demo Access
+      </h2>
+      <p className="mt-1.5 text-[13px] leading-relaxed text-fog-400">
+        Demo controls (reset, event demo, deterioration, alert actions) require
+        the demo access token. It is kept only in this browser session and is
+        never shown again after saving.
+      </p>
+      <div className="mt-3 flex gap-2">
+        <input
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && save()}
+          placeholder={saved ? "Token saved • enter a new one to replace" : "Enter demo access token"}
+          className="min-w-0 flex-1 rounded-lg border border-line bg-ink-950 px-3 py-2 text-[13px] text-fog-100 placeholder:text-fog-600 focus:border-fog-400 focus:outline-none"
+        />
+        <Button variant="primary" onClick={save}>Save</Button>
+        {saved && <Button onClick={clear}>Clear</Button>}
+      </div>
+      <p className="mt-2 text-xs text-fog-500" aria-live="polite">
+        {msg ?? (saved ? "Status: token saved for this session." : "Status: no token saved.")}
+      </p>
+    </section>
+  );
+}
 
 export default function SystemPage() {
   const sim = useClinicalStore((s) => s.sim);
   const pollTick = useClinicalStore((s) => s.pollTick);
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -20,13 +78,15 @@ export default function SystemPage() {
     };
   }, [sim?.status, sim?.mode, pollTick]);
 
-  const control = async (fn: () => Promise<unknown>) => {
+  const control = async (fn: () => Promise<unknown>, okMsg: string) => {
     setBusy(true);
+    setNotice(null);
     try {
       await fn();
+      setNotice({ kind: "ok", text: okMsg });
       setStatus(await api.systemStatus());
-    } catch {
-      /* surfaced by statuses */
+    } catch (e) {
+      setNotice({ kind: "err", text: demoErrorMessage(e) });
     } finally {
       setBusy(false);
     }
@@ -76,6 +136,7 @@ export default function SystemPage() {
         </section>
 
         <div className="space-y-4">
+          <DemoAccessPanel />
           <section className="panel p-5">
             <h2 className="font-display text-[15px] font-semibold text-fog-100">Simulation Control</h2>
             <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-[13px]">
@@ -92,23 +153,35 @@ export default function SystemPage() {
               <dt className="text-fog-500">Patients streaming</dt>
               <dd className="tnum text-right font-medium text-fog-100">{sim?.patient_count ?? "—"}</dd>
             </dl>
+            {notice && (
+              <p
+                aria-live="polite"
+                className={`mt-3 rounded-lg border px-3 py-2 text-[13px] leading-relaxed ${
+                  notice.kind === "ok"
+                    ? "border-low/40 bg-low/10 text-fog-200"
+                    : "border-critical/40 bg-critical/10 text-fog-200"
+                }`}
+              >
+                {notice.text}
+              </p>
+            )}
             <div className="mt-4 grid grid-cols-2 gap-2">
-              <Button variant="primary" disabled={busy} onClick={() => control(() => api.demoStart())}>
+              <Button variant="primary" disabled={busy} onClick={() => control(() => api.demoStart(), "Event demo started.")}>
                 <Zap size={14} /> Start Event Demo
               </Button>
               {sim?.status === "RUNNING" ? (
-                <Button disabled={busy} onClick={() => control(() => api.simPause())}>
+                <Button disabled={busy} onClick={() => control(() => api.simPause(), "Simulation paused.")}>
                   <Pause size={14} /> Pause
                 </Button>
               ) : (
-                <Button disabled={busy} onClick={() => control(() => api.simResume())}>
+                <Button disabled={busy} onClick={() => control(() => api.simResume(), "Simulation resumed.")}>
                   <Play size={14} /> Resume
                 </Button>
               )}
-              <Button disabled={busy} onClick={() => control(() => api.deteriorate("P-1047"))}>
+              <Button disabled={busy} onClick={() => control(() => api.deteriorate("P-1047"), "Deterioration triggered for P-1047.")}>
                 <Zap size={14} /> Deteriorate P-1047
               </Button>
-              <Button disabled={busy} onClick={() => control(() => api.simReset())}>
+              <Button disabled={busy} onClick={() => control(() => api.simReset(), "Demo reset complete.")}>
                 <RotateCcw size={14} /> Reset Demo
               </Button>
             </div>

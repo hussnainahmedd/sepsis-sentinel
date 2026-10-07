@@ -2,6 +2,7 @@ import type {
   Analytics, ClinicalAlert, DashboardSummary, Observation, Patient,
   RiskPoint, SimStatus, SystemStatus, TimelineEvent,
 } from "../types/contracts";
+import { getDemoToken } from "./demoToken";
 
 const BASE = import.meta.env.VITE_API_URL ?? "";
 
@@ -12,6 +13,60 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) throw new Error(`API ${res.status}: ${path}`);
   return res.json() as Promise<T>;
+}
+
+/** Error taxonomy for protected demo-control requests. Callers map these
+ *  to user-facing messages via demoErrorMessage — never raw errors. */
+export class DemoTokenRequiredError extends Error {
+  constructor() {
+    super("Demo access token required.");
+    this.name = "DemoTokenRequiredError";
+  }
+}
+export class DemoAccessDeniedError extends Error {
+  constructor() {
+    super("Demo access token was rejected.");
+    this.name = "DemoAccessDeniedError";
+  }
+}
+export class DemoRequestFailedError extends Error {
+  constructor() {
+    super("Demo action failed.");
+    this.name = "DemoRequestFailedError";
+  }
+}
+
+/** Centralized protected-request mechanism for demo-control endpoints.
+ *  Reads the token from sessionStorage and sends it as X-Demo-Token.
+ *  Never sends a request without a token, and never attaches the header
+ *  to ordinary read-only requests. */
+async function protectedReq<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = getDemoToken();
+  if (!token) throw new DemoTokenRequiredError();
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...((init.headers as Record<string, string>) || {}),
+    "X-Demo-Token": token, // last: callers cannot override or drop auth
+  };
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}${path}`, { ...init, headers });
+  } catch {
+    throw new DemoRequestFailedError();
+  }
+  if (res.status === 401 || res.status === 403) throw new DemoAccessDeniedError();
+  if (!res.ok) throw new DemoRequestFailedError();
+  return res.json() as Promise<T>;
+}
+
+/** User-facing message for a protected-action outcome. Never exposes stack
+ *  traces, response bodies, or security details. */
+export function demoErrorMessage(err: unknown): string {
+  if (err instanceof DemoTokenRequiredError)
+    return "Demo access token required. Enter it in System → Demo Access to use demo controls.";
+  if (err instanceof DemoAccessDeniedError)
+    return "Demo access token was rejected. Check the token in System → Demo Access.";
+  return "Demo action failed. Check the backend connection and try again.";
 }
 
 export const api = {
@@ -25,11 +80,11 @@ export const api = {
   alerts: (status?: string) =>
     req<ClinicalAlert[]>(`/api/v1/alerts${status ? `?status=${status}` : ""}`),
   acknowledge: (id: number, actor = "Demo Clinician") =>
-    req<ClinicalAlert>(`/api/v1/alerts/${id}/acknowledge`, {
+    protectedReq<ClinicalAlert>(`/api/v1/alerts/${id}/acknowledge`, {
       method: "POST", body: JSON.stringify({ actor }),
     }),
   escalate: (id: number, actor = "Demo Clinician") =>
-    req<ClinicalAlert>(`/api/v1/alerts/${id}/escalate`, {
+    protectedReq<ClinicalAlert>(`/api/v1/alerts/${id}/escalate`, {
       method: "POST", body: JSON.stringify({ actor }),
     }),
   summary: () => req<DashboardSummary>("/api/v1/dashboard/summary"),
@@ -39,9 +94,9 @@ export const api = {
   simStart: () => req<SimStatus>("/api/v1/simulation/start", { method: "POST" }),
   simPause: () => req<SimStatus>("/api/v1/simulation/pause", { method: "POST" }),
   simResume: () => req<SimStatus>("/api/v1/simulation/resume", { method: "POST" }),
-  simReset: () => req<SimStatus>("/api/v1/simulation/reset", { method: "POST" }),
-  demoStart: () => req<SimStatus>("/api/v1/simulation/demo/start", { method: "POST" }),
+  simReset: () => protectedReq<SimStatus>("/api/v1/simulation/reset", { method: "POST" }),
+  demoStart: () => protectedReq<SimStatus>("/api/v1/simulation/demo/start", { method: "POST" }),
   demoStop: () => req<SimStatus>("/api/v1/simulation/demo/stop", { method: "POST" }),
   deteriorate: (id: string) =>
-    req(`/api/v1/simulation/deteriorate/${id}`, { method: "POST" }),
+    protectedReq(`/api/v1/simulation/deteriorate/${id}`, { method: "POST" }),
 };

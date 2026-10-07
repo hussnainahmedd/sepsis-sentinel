@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { BellOff, CheckCircle2, X } from "lucide-react";
-import { api } from "../services/api";
+import { api, demoErrorMessage } from "../services/api";
 import { useClinicalStore } from "../stores/clinicalStore";
 import type { AlertStatus, ClinicalAlert } from "../types/contracts";
 import { Button, EmptyState, RiskBadge } from "../components/ui";
@@ -113,10 +113,15 @@ function AlertDrawer({
   onOpenPatient: () => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const act = async (fn: () => Promise<unknown>) => {
+  const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const act = async (fn: () => Promise<unknown>, okMsg: string) => {
     setBusy(true);
+    setNotice(null);
     try {
       await fn();
+      setNotice({ kind: "ok", text: okMsg });
+    } catch (e) {
+      setNotice({ kind: "err", text: demoErrorMessage(e) });
     } finally {
       setBusy(false);
     }
@@ -215,15 +220,27 @@ function AlertDrawer({
         </div>
 
         <div className="space-y-2 border-t border-line p-5">
+          {notice && (
+            <p
+              aria-live="polite"
+              className={`rounded-lg border px-3 py-2 text-[12.5px] leading-relaxed ${
+                notice.kind === "ok"
+                  ? "border-low/40 bg-low/10 text-fog-200"
+                  : "border-critical/40 bg-critical/10 text-fog-200"
+              }`}
+            >
+              {notice.text}
+            </p>
+          )}
           {actionable && alert.status !== "ACKNOWLEDGED" && (
             <Button variant="primary" className="w-full justify-center" disabled={busy}
-              onClick={() => act(() => api.acknowledge(alert.id))}>
+              onClick={() => act(() => api.acknowledge(alert.id), "Alert acknowledged.")}>
               Acknowledge Alert
             </Button>
           )}
           {actionable && alert.status !== "ESCALATED" && alert.status !== "RESOLVED" && (
             <Button variant="danger" className="w-full justify-center" disabled={busy}
-              onClick={() => act(() => api.escalate(alert.id))}>
+              onClick={() => act(() => api.escalate(alert.id), "Alert escalated to Rapid Response.")}>
               Escalate to Rapid Response
             </Button>
           )}

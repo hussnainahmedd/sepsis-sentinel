@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ArrowLeft, FlaskConical, Zap } from "lucide-react";
-import { api } from "../services/api";
+import { api, demoErrorMessage } from "../services/api";
 import { useClinicalStore } from "../stores/clinicalStore";
 import type { Observation, RiskPoint, TimelineEvent } from "../types/contracts";
 import { RiskTrajectoryChart, VitalChart } from "../components/charts";
@@ -38,6 +38,8 @@ export default function PatientDetail() {
   const [observations, setObservations] = useState<Observation[]>([]);
   const [timeline, setTimeline] = useState<TimelineEvent[]>([]);
   const [loading, setLoading] = useState(true);
+  const [detBusy, setDetBusy] = useState(false);
+  const [detNotice, setDetNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
   useEffect(() => {
     if (!id) return;
@@ -133,13 +135,37 @@ export default function PatientDetail() {
             </div>
             <Button
               variant="secondary"
-              onClick={() => api.deteriorate(patient.display_id)}
+              disabled={detBusy}
+              onClick={async () => {
+                setDetBusy(true);
+                setDetNotice(null);
+                try {
+                  await api.deteriorate(patient.display_id);
+                  setDetNotice({ kind: "ok", text: `Deterioration triggered for ${patient.display_id}.` });
+                } catch (e) {
+                  setDetNotice({ kind: "err", text: demoErrorMessage(e) });
+                } finally {
+                  setDetBusy(false);
+                }
+              }}
               title="Demo control: trigger rapid deterioration for this patient"
             >
               <Zap size={14} /> Simulate Deterioration
             </Button>
           </div>
         </div>
+        {detNotice && (
+          <p
+            aria-live="polite"
+            className={`mt-3 rounded-lg border px-3 py-2 text-[12.5px] leading-relaxed ${
+              detNotice.kind === "ok"
+                ? "border-low/40 bg-low/10 text-fog-200"
+                : "border-critical/40 bg-critical/10 text-fog-200"
+            }`}
+          >
+            {detNotice.text}
+          </p>
+        )}
 
         {/* current vitals strip */}
         <div className="tnum mt-5 grid grid-cols-3 gap-2 sm:grid-cols-6">
