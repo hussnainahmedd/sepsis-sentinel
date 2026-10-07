@@ -83,11 +83,14 @@ ACTIVE_STATUSES = ("NEW", "ACKNOWLEDGED", "ESCALATED")
 def admission_time_for(patient: Patient) -> datetime:
     """Clinical admission = monitoring start.
 
-    The simulator seeds patients with created_at = live start and begins
-    the engine clock BACKFILL_MINUTES earlier so history exists. created_at
-    never changes (seed and rehydrate both preserve it), so this
-    derivation is stable across restarts without a schema change.
+    Prefers the explicit ``admitted_at`` lifecycle timestamp when present
+    (patient turnover admissions). Falls back to the legacy derivation
+    (created_at - BACKFILL_MINUTES) for rows admitted before turnover
+    existed, so existing patients remain compatible without a backfill.
     """
+    admitted_at = getattr(patient, "admitted_at", None)
+    if admitted_at is not None:
+        return admitted_at
     return patient.created_at - timedelta(minutes=BACKFILL_MINUTES)
 
 

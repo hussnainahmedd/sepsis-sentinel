@@ -33,8 +33,13 @@ class Patient(Base):
     age_group: Mapped[str] = mapped_column(String(16))  # e.g. "60–69" (non-identifying)
     sex: Mapped[str] = mapped_column(String(4))
     scenario: Mapped[str] = mapped_column(String(32))  # stable / moderate / gradual_deterioration …
-    status: Mapped[str] = mapped_column(String(16), default="MONITORING")
+    status: Mapped[str] = mapped_column(String(16), default="MONITORING")  # MONITORING / DISCHARGED
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    # Explicit simulation lifecycle timestamps (patient turnover). NULL =
+    # legacy row admitted before turnover existed: admission falls back to
+    # created_at - BACKFILL_MINUTES, and NULL discharged_at = currently admitted.
+    admitted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    discharged_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class Observation(Base):

@@ -79,6 +79,24 @@ export const useClinicalStore = create<ClinicalState>((set) => ({
             },
           };
         }
+        // Patient turnover (additive): a replacement admission arrives as a
+        // full snapshot; a discharge removes the patient from the board.
+        // patient.updated intentionally ignores unknown patients, so these
+        // two types are required — not optional.
+        case "patient.admitted": {
+          const p = event.payload as unknown as Patient;
+          if (!p?.display_id) return state;
+          return {
+            patients: { ...state.patients, [p.display_id]: p },
+          };
+        }
+        case "patient.discharged": {
+          const id = event.patient_id;
+          if (!id || !state.patients[id]) return state;
+          const next = { ...state.patients };
+          delete next[id];
+          return { patients: next };
+        }
         case "alert.created":
         case "alert.acknowledged":
         case "alert.escalated":

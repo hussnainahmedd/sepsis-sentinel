@@ -128,7 +128,14 @@ def patient_snapshot(session: Session, patient: Patient,
 
 
 def all_snapshots(session: Session, now: datetime | None = None) -> list[dict]:
-    patients = session.query(Patient).order_by(Patient.bed).all()
+    # Live board shows current patients only; discharged rows stay in
+    # history and remain reachable via the per-patient endpoints.
+    patients = (
+        session.query(Patient)
+        .filter(Patient.status == "MONITORING")
+        .order_by(Patient.bed)
+        .all()
+    )
     snaps = [patient_snapshot(session, p, now) for p in patients]
     # Attention first: critical at the top, then by risk descending.
     rank = {"CRITICAL": 0, "HIGH": 1, "MODERATE": 2, "LOW": 3}

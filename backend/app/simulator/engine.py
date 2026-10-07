@@ -22,7 +22,9 @@ from datetime import datetime, timedelta
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.models.tables import Observation, Patient
+from app.alerts.engine import ACTIVE_STATUSES
+from app.models.tables import Alert, Observation, Patient
+from app.services.audit import write_audit
 
 VITALS = ["heart_rate", "respiratory_rate", "systolic_bp", "diastolic_bp",
           "mean_arterial_pressure", "spo2", "temperature"]
@@ -74,6 +76,93 @@ SCENARIO_START_OFFSET = {
 }
 BACKFILL_MINUTES = 360.0  # must match config backfill_hours (6h)
 
+# --- patient turnover -----------------------------------------------------
+# Realistic ICU length-of-stay targets. Motivated by ICU LOS literature
+# (median stay ~2-4 days, approximately lognormal) — NOT by any model
+# decision boundary. Turnover keeps simulated stays inside the training
+# distribution instead of accumulating indefinite stays.
+LOS_DRAWS = {
+    # scenario: (lognormal median hours, sigma)
+    "stable": (36.0, 0.45),
+    "noisy": (36.0, 0.45),
+    "transient": (36.0, 0.45),
+    "moderate": (72.0, 0.4),
+}
+RECOVERY_OBSERVATION_HOURS = 12.0
+POST_DETERIORATION_HOLD_HOURS = 48.0
+MAX_DISCHARGES_PER_PASS = 2  # stagger mass turnover; never empty the unit at once
+BED_TURNOVER_HOURS = (1.0, 4.0)  # bed cleaning delay before readmission
+
+# Admission mix for replacement patients: (scenario, weight). Deterioration
+# is never admitted by default — it is showcased via the demo control.
+ADMISSION_MIX = [
+    ("stable", 0.55),
+    ("moderate", 0.15),
+    ("transient", 0.10),
+    ("noisy", 0.10),
+    ("recovery", 0.10),
+]
+ADMISSION_AGE_GROUPS = ["20–29", "30–39", "40–49", "50–59", "60–69", "70–79", "80+"]
+
+ROSTER_BEDS = [bed for _, bed, *_ in ROSTER]
+
+
+def _los_hours_for(rng: random.Random, scenario: str, duration_min: float) -> float:
+    """Deterministic length-of-stay target in hours for one admission."""
+    if scenario in LOS_DRAWS:
+        median, sigma = LOS_DRAWS[scenario]
+        return rng.lognormvariate(math.log(median), sigma)
+    if scenario == "recovery":
+        return duration_min / 60.0 + RECOVERY_OBSERVATION_HOURS
+    # Deterioration: full scenario course + extended hold as a chronic
+    # critical case. Never discharged mid-scenario (guarded separately).
+    return duration_min / 60.0 + POST_DETERIORATION_HOLD_HOURS
+
+
+def _admission_profile(rng: random.Random) -> dict:
+    """Deterministic admission draws in FIXED order.
+
+    Shared by _admit_patient and the rehydrate replay — do not reorder
+    draws. Returns scenario, demographics, baseline vitals, duration and
+    LOS target.
+    """
+    x = rng.random()
+    scenario, cum = "stable", 0.0
+    for name, weight in ADMISSION_MIX:
+        cum += weight
+        if x < cum:
+            scenario = name
+            break
+    age_group = rng.choice(ADMISSION_AGE_GROUPS)
+    sex = rng.choice(["M", "F"])
+    base = {
+        "heart_rate": rng.uniform(66, 88),
+        "respiratory_rate": rng.uniform(13, 18),
+        "systolic_bp": rng.uniform(108, 128),
+        "diastolic_bp": rng.uniform(64, 82),
+        "spo2": rng.uniform(96.5, 99),
+        "temperature": rng.uniform(36.5, 37.1),
+    }
+    duration_min = float(
+        {"recovery": rng.choice([300, 360]), "moderate": 300}.get(scenario, 0)
+    )
+    return {
+        "scenario": scenario,
+        "age_group": age_group,
+        "sex": sex,
+        "base": base,
+        "duration_min": duration_min,
+        "los_hours": _los_hours_for(rng, scenario, duration_min),
+    }
+
+
+def _unit_for_bed(bed: str) -> str:
+    if bed.startswith("ICU"):
+        return "ICU"
+    if bed.startswith("ER"):
+        return "Emergency"
+    return "Medical Ward"
+
 
 def _smoothstep(p: float) -> float:
     p = max(0.0, min(1.0, p))
@@ -108,6 +197,7 @@ class PatientSim:
     next_spike_at: float = 0.0
     wander_phase: float = 0.0
     last_progress: float = 0.0          # deterioration multiplier 0..1 (drives labs)
+    discharge_at: datetime | None = None  # sim time when LOS target reached
 
 
 @dataclass
@@ -118,6 +208,9 @@ class VirtualHospital:
     sim_now: datetime | None = None
     session_started_at: datetime | None = None
     patients: dict[str, PatientSim] = field(default_factory=dict)
+    # Turnover bookkeeping (not persisted; rebuilt by seed/rehydrate).
+    _free_beds: dict[str, datetime] = field(default_factory=dict)  # bed -> ready_at
+    _next_display_seq: int = 1292
 
     # -- seeding ------------------------------------------------------------
     def seed(self, session: Session, sim_start: datetime) -> None:
@@ -127,6 +220,8 @@ class VirtualHospital:
         self.sim_now = backfill_start
         self.session_started_at = sim_start
         self.patients = {}
+        self._free_beds = {}
+        self._next_display_seq = max(int(d.split("-")[1]) for d, *_ in ROSTER) + 1
         existing = {p.display_id: p for p in session.query(Patient).all()}
         for i, (disp, bed, unit, age, sex, scenario, dur) in enumerate(ROSTER):
             row = existing.get(disp)
@@ -160,6 +255,9 @@ class VirtualHospital:
                              wander_phase=rng.uniform(0, 6.28))
             sim.next_lab_at = backfill_start + timedelta(
                 minutes=rng.uniform(10, 100))
+            # LOS draw goes last so the pre-existing RNG stream is unchanged.
+            sim.discharge_at = backfill_start + timedelta(
+                hours=_los_hours_for(rng, scenario, float(dur)))
             self.patients[disp] = sim
         session.commit()
 
@@ -180,13 +278,31 @@ class VirtualHospital:
         self.mode = "STANDARD"
         self.minutes_per_tick = 2.0
         self.patients = {}
+        self._free_beds = {}
 
         latest = session.query(func.max(Observation.timestamp)).scalar()
         self.sim_now = latest or datetime.now().replace(microsecond=0)
         self.session_started_at = self.sim_now
         sim_now = self.sim_now
 
-        rows_by_id = {p.display_id: p for p in session.query(Patient).all()}
+        # Turnover: only live (MONITORING) patients are resurrected.
+        # Discharged rows stay in history; replacement admissions (not in
+        # the original roster) resume via _rehydrate_admission below.
+        monitoring = {
+            p.display_id: p
+            for p in session.query(Patient)
+            .filter(Patient.status == "MONITORING").all()
+        }
+        seqs = []
+        for did in monitoring:
+            try:
+                seqs.append(int(did.split("-")[1]))
+            except (ValueError, IndexError):
+                pass
+        self._next_display_seq = (max(seqs) + 1) if seqs else 1292
+        roster_displays = {r[0] for r in ROSTER}
+
+        rows_by_id = monitoring
         cur_vitals = ["heart_rate", "respiratory_rate", "systolic_bp",
                       "diastolic_bp", "spo2", "temperature"]
         for i, (disp, _bed, _unit, _age, _sex, _scenario, dur) \
@@ -223,6 +339,11 @@ class VirtualHospital:
                              wander_phase=rng.uniform(0, 6.28))
             sim.next_lab_at = sim_now + timedelta(
                 minutes=rng.uniform(10, 100))
+            # LOS draw goes last so the pre-existing RNG stream is unchanged.
+            # Legacy rows have admitted_at=None: admission = created_at - 6h.
+            admission = row.created_at - timedelta(minutes=BACKFILL_MINUTES)
+            sim.discharge_at = admission + timedelta(
+                hours=_los_hours_for(rng, scenario, duration))
 
             # Current physiology: latest VALID reading per vital,
             # falling back to baseline where none exists.
@@ -260,6 +381,64 @@ class VirtualHospital:
                     _invert_smoothstep(1.0 - m_est / 0.8) * duration
             sim.last_progress = self._multiplier(sim)
             self.patients[disp] = sim
+
+        # Replacement admissions from turnover (not in the original roster):
+        # rebuild deterministic state by replaying their admission draws.
+        for disp, row in monitoring.items():
+            if disp in roster_displays:
+                continue
+            self.patients[disp] = self._rehydrate_admission(row, sim_now, session)
+
+        # Beds freed by discharge with no replacement yet become available
+        # immediately after a restart (turnover delay is not persisted).
+        occupied = {p.bed for p in monitoring.values()}
+        self._free_beds = {
+            bed: sim_now for bed in ROSTER_BEDS if bed not in occupied
+        }
+
+    def _rehydrate_admission(self, row: Patient, sim_now: datetime,
+                             session: Session) -> PatientSim:
+        """Rebuild a turnover-admitted patient's sim state after restart."""
+        seq = int(row.display_id.split("-")[1])
+        rng = random.Random(10_000 + 37 * seq)
+        profile = _admission_profile(rng)
+        # True admission time is known: position the scenario clock exactly.
+        elapsed_min = max(
+            0.0, (sim_now - row.admitted_at).total_seconds() / 60.0
+        ) if row.admitted_at else 0.0
+        sim = PatientSim(
+            db_id=row.id, display_id=row.display_id, scenario=row.scenario,
+            duration_min=profile["duration_min"],
+            base=profile["base"], cur=dict(profile["base"]), rng=rng,
+            scenario_elapsed=elapsed_min,
+            discharge_at=(row.admitted_at + timedelta(hours=profile["los_hours"])
+                          if row.admitted_at else None),
+            next_spike_at=rng.uniform(60, 240),
+            wander_phase=rng.uniform(0, 6.28),
+        )
+        sim.next_lab_at = sim_now + timedelta(minutes=rng.uniform(10, 100))
+        # Overlay current physiology from latest VALID observations.
+        cur_vitals = ["heart_rate", "respiratory_rate", "systolic_bp",
+                      "diastolic_bp", "spo2", "temperature"]
+        recent = (
+            session.query(Observation)
+            .filter(Observation.patient_id == row.id,
+                    Observation.quality == "VALID",
+                    Observation.value.isnot(None),
+                    Observation.measurement_type.in_(cur_vitals))
+            .order_by(Observation.timestamp.desc(), Observation.id.desc())
+            .limit(300)
+            .all()
+        )
+        seen: set[str] = set()
+        for obs in recent:
+            if obs.measurement_type not in seen:
+                sim.cur[obs.measurement_type] = float(obs.value)
+                seen.add(obs.measurement_type)
+            if len(seen) == len(cur_vitals):
+                break
+        sim.last_progress = self._multiplier(sim)
+        return sim
 
     # -- physiology ---------------------------------------------------------
     def _multiplier(self, sim: PatientSim) -> float:
@@ -302,14 +481,128 @@ class VirtualHospital:
         sim.cur["diastolic_bp"] = max(35.0, min(sim.cur["diastolic_bp"],
                                         sim.cur["systolic_bp"] - 25))
 
+    # -- patient turnover --------------------------------------------------
+    def _discharge_due(self, session: Session, sim: PatientSim, now: datetime) -> bool:
+        """Whether a patient should be discharged this tick.
+
+        Guards (all must pass):
+        * LOS target reached;
+        * deterioration showcase not still in progress;
+        * no active alerts (never discharge a patient with NEW/ACKNOWLEDGED/
+          ESCALATED alerts — incl. user-triggered demo deteriorations).
+        """
+        if sim.discharge_at is None or now < sim.discharge_at:
+            return False
+        if sim.scenario in ("gradual_deterioration", "rapid_deterioration"):
+            if sim.scenario_elapsed < sim.duration_min:
+                return False
+        active = (
+            session.query(Alert.id)
+            .filter(Alert.patient_id == sim.db_id,
+                    Alert.status.in_(ACTIVE_STATUSES))
+            .first()
+        )
+        return active is None
+
+    def _discharge_patient(self, session: Session, sim: PatientSim,
+                           now: datetime, transitions: list[dict]) -> None:
+        """Discharge: resolve alerts, flip status, free the bed.
+
+        The Patient row is RETAINED (history preserved); only the status
+        changes and the sim is dropped. A replacement is admitted once the
+        bed turnover delay elapses.
+        """
+        row = session.get(Patient, sim.db_id)
+        for alert in (
+            session.query(Alert)
+            .filter(Alert.patient_id == row.id,
+                    Alert.status.in_(ACTIVE_STATUSES))
+            .all()
+        ):
+            alert.status = "RESOLVED"
+            alert.resolved_at = now
+            transitions.append({"kind": "alert_resolved", "alert_id": alert.id,
+                                "display_id": sim.display_id, "db_id": row.id})
+        row.status = "DISCHARGED"
+        row.discharged_at = now
+        write_audit(session, "PATIENT_DISCHARGED", now, patient_id=row.id,
+                    metadata={"display_id": row.display_id, "bed": row.bed,
+                              "scenario": sim.scenario})
+        self._free_beds[row.bed] = now + timedelta(
+            hours=sim.rng.uniform(*BED_TURNOVER_HOURS))
+        del self.patients[sim.display_id]
+        transitions.append({"kind": "discharged", "display_id": sim.display_id,
+                            "db_id": row.id, "bed": row.bed})
+
+    def _admit_patient(self, session: Session, now: datetime,
+                       bed: str, unit: str, transitions: list[dict]) -> None:
+        """Admit a replacement patient: brand-new row, fresh simulation state.
+
+        New database ID, truthful created_at/admitted_at (= now, so ICULOS
+        restarts at 1 via admission_time_for), fresh baseline/scenario from
+        a patient-id-seeded RNG. No V1/DEMO/observation/alert history is
+        inherited — there is nothing to inherit from.
+        """
+        seq = self._next_display_seq
+        self._next_display_seq += 1
+        display_id = f"P-{seq}"
+        rng = random.Random(10_000 + 37 * seq)
+        profile = _admission_profile(rng)
+        row = Patient(
+            display_id=display_id, bed=bed, unit=unit,
+            age_group=profile["age_group"], sex=profile["sex"],
+            scenario=profile["scenario"], status="MONITORING",
+            created_at=now, admitted_at=now, discharged_at=None,
+        )
+        session.add(row)
+        session.flush()  # assign row.id before sim construction
+        sim = PatientSim(
+            db_id=row.id, display_id=display_id,
+            scenario=profile["scenario"],
+            duration_min=profile["duration_min"],
+            base=profile["base"], cur=dict(profile["base"]), rng=rng,
+            scenario_elapsed=0.0,
+            discharge_at=now + timedelta(hours=profile["los_hours"]),
+            next_spike_at=rng.uniform(60, 240),
+            wander_phase=rng.uniform(0, 6.28),
+        )
+        sim.next_lab_at = now + timedelta(minutes=rng.uniform(10, 100))
+        sim.last_progress = 0.0
+        self.patients[display_id] = sim
+        write_audit(session, "PATIENT_ADMITTED", now, patient_id=row.id,
+                    metadata={"display_id": display_id, "bed": bed,
+                              "scenario": profile["scenario"]})
+        transitions.append({"kind": "admitted", "display_id": display_id,
+                            "db_id": row.id, "bed": bed})
+
     # -- observation generation --------------------------------------------
-    def produce(self, session: Session, minutes: float) -> list[dict]:
-        """Advance the clock, generate one vitals set per patient (plus labs
-        when due), persist as observations. Returns per-patient live updates
-        (vitals + data quality) for the WebSocket stream."""
+    def produce(self, session: Session, minutes: float) -> tuple[list[dict], list[dict]]:
+        """Advance the clock, run turnover, generate observations.
+
+        Returns (updates, transitions): per-patient live updates for the
+        WebSocket stream, plus turnover transitions
+        (discharged/admitted/alert_resolved) for run_pass to broadcast.
+        """
         assert self.sim_now is not None
         self.sim_now += timedelta(minutes=minutes)
         now = self.sim_now
+        transitions: list[dict] = []
+
+        # Turnover first: discharges (capped per pass), then admissions for
+        # beds whose turnover delay has elapsed. New admissions join the
+        # physiology loop below in the same tick.
+        discharged = 0
+        for sim in list(self.patients.values()):
+            if discharged >= MAX_DISCHARGES_PER_PASS:
+                break
+            if self._discharge_due(session, sim, now):
+                self._discharge_patient(session, sim, now, transitions)
+                discharged += 1
+        for bed in [b for b, ready in self._free_beds.items() if now >= ready]:
+            self._admit_patient(session, now, bed, _unit_for_bed(bed),
+                                transitions)
+            del self._free_beds[bed]
+
         rows: list[Observation] = []
         updates: list[dict] = []
 
@@ -374,7 +667,7 @@ class VirtualHospital:
 
         session.add_all(rows)
         session.commit()
-        return updates
+        return updates, transitions
 
     def _labs(self, sim: PatientSim, now: datetime) -> list[Observation]:
         m = sim.last_progress

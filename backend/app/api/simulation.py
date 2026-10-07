@@ -8,7 +8,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from app.core.security import limiter, require_demo_token
 from app.database.db import SessionLocal, get_session
 from app.models.tables import (Alert, AuditLog, Observation, Patient,
-                               RiskPrediction, SimulationSession)
+                               RiskPrediction, SimulationSession,
+                               V1HourlyPrediction)
 from app.services import clinical_loop
 from app.services.audit import write_audit
 from app.simulator.engine import hospital
@@ -36,8 +37,11 @@ async def _broadcast_status() -> None:
 
 
 def _reset_database(session: Session) -> None:
-    for model in (RiskPrediction, Alert, Observation, AuditLog,
-                  SimulationSession, Patient):
+    # Dependency order: all patient-dependent rows before patients.
+    # V1HourlyPrediction must be cleared here — otherwise the FK to
+    # patients.id blocks the patient wipe once V1 rows exist.
+    for model in (RiskPrediction, Alert, V1HourlyPrediction, Observation,
+                  AuditLog, SimulationSession, Patient):
         session.query(model).delete()
     session.commit()
 

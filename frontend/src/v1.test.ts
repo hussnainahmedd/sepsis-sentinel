@@ -157,3 +157,43 @@ describe("F. zustand merge — REST initial + WS updates", () => {
     expect(v1StateOf(store.getState().patients["P-T1"].v1)).toBe("awaiting");
   });
 });
+
+describe("T. patient turnover WS events", () => {
+  it("patient.admitted inserts the snapshot; patient.discharged removes the patient", () => {
+    const store = useClinicalStore;
+    store.getState().setPatients([patient({ display_id: "P-T1" })]);
+    expect(Object.keys(store.getState().patients)).toEqual(["P-T1"]);
+
+    const newcomer = patient({ display_id: "P-1292", bed: "ICU-01" });
+    store.getState().applyEvent({
+      type: "patient.admitted",
+      timestamp: "t",
+      patient_id: "P-1292",
+      payload: newcomer as unknown as Record<string, unknown>,
+    });
+    expect(store.getState().patients["P-1292"].bed).toBe("ICU-01");
+    expect(store.getState().patients["P-T1"]).toBeDefined();
+
+    store.getState().applyEvent({
+      type: "patient.discharged",
+      timestamp: "t",
+      patient_id: "P-T1",
+      payload: { display_id: "P-T1", bed: "ICU-02" },
+    });
+    expect(store.getState().patients["P-T1"]).toBeUndefined();
+    expect(store.getState().patients["P-1292"]).toBeDefined();
+  });
+
+  it("patient.discharged for an unknown patient is a no-op", () => {
+    const store = useClinicalStore;
+    store.getState().setPatients([patient({ display_id: "P-T1" })]);
+    const before = store.getState().patients;
+    store.getState().applyEvent({
+      type: "patient.discharged",
+      timestamp: "t",
+      patient_id: "P-XXXX",
+      payload: {},
+    });
+    expect(store.getState().patients).toBe(before);
+  });
+});

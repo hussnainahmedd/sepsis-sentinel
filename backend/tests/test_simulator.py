@@ -39,7 +39,7 @@ def test_roster_has_24_patients_across_units(session):
 def test_produce_persists_observations_and_advances_clock(session):
     h = seeded(session)
     start_now = h.sim_now
-    updates = h.produce(session, 5)
+    updates, _ = h.produce(session, 5)
     assert h.sim_now > start_now
     assert len(updates) == 24
     assert session.query(Observation).count() >= 24 * 7
@@ -62,8 +62,8 @@ def test_deterministic_replay(session):
     s2 = sessionmaker(bind=engine2)()
     b = seeded(s2)
     for _ in range(3):
-        ua = a.produce(session, 5)
-        ub = b.produce(s2, 5)
+        ua, _ = a.produce(session, 5)
+        ub, _ = b.produce(s2, 5)
     va = next(u["vitals"]["heart_rate"] for u in ua if u["display_id"] == "P-1047")
     vb = next(u["vitals"]["heart_rate"] for u in ub if u["display_id"] == "P-1047")
     assert va == vb

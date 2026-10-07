@@ -10,8 +10,8 @@ from sqlalchemy.orm import Session
 
 from app.alerts.engine import evaluate_alerts, serialize_alert
 from app.core.config import settings
-from app.models.tables import Patient
-from app.services import risk_service, v1_pipeline
+from app.models.tables import Alert, Patient
+from app.services import risk_service, snapshots, v1_pipeline
 from app.simulator.engine import VirtualHospital
 
 # Stage 3: last V1 clinical hour already pushed per patient over the WS
@@ -40,9 +40,34 @@ def run_pass(session: Session, hospital: VirtualHospital,
              minutes: float) -> list[dict]:
     """Advance simulation by `minutes`, evaluate every patient, and
     return WebSocket-ready event envelopes."""
-    updates = hospital.produce(session, minutes)
+    updates, transitions = hospital.produce(session, minutes)
     now = hospital.sim_now
     events: list[dict] = []
+    # Turnover transitions -> additive WebSocket events. The frontend store
+    # handles patient.admitted / patient.discharged; alert.resolved keeps the
+    # alert board honest for discharge-resolved alerts.
+    for t in transitions:
+        if t["kind"] == "discharged":
+            events.append({
+                "type": "patient.discharged", "timestamp": now,
+                "patient_id": t["display_id"],
+                "payload": {"display_id": t["display_id"], "bed": t["bed"]},
+            })
+        elif t["kind"] == "admitted":
+            new_patient = session.get(Patient, t["db_id"])
+            events.append({
+                "type": "patient.admitted", "timestamp": now,
+                "patient_id": t["display_id"],
+                "payload": snapshots.patient_snapshot(session, new_patient),
+            })
+        elif t["kind"] == "alert_resolved":
+            alert = session.get(Alert, t["alert_id"])
+            pat = session.get(Patient, t["db_id"])
+            events.append({
+                "type": "alert.resolved", "timestamp": now,
+                "patient_id": t["display_id"],
+                "payload": serialize_alert(alert, pat),
+            })
 
     for upd in updates:
         patient = session.get(Patient, upd["db_id"])
