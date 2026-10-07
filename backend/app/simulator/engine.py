@@ -92,6 +92,12 @@ RECOVERY_OBSERVATION_HOURS = 12.0
 POST_DETERIORATION_HOLD_HOURS = 48.0
 MAX_DISCHARGES_PER_PASS = 2  # stagger mass turnover; never empty the unit at once
 BED_TURNOVER_HOURS = (1.0, 4.0)  # bed cleaning delay before readmission
+# Discharge alert recency: an ACTIVE_STATUSES alert blocks discharge only
+# while its latest workflow activity (created/acknowledged/escalated) falls
+# within this many simulated clinical hours of the discharge check. Older
+# alerts are stale workflow state — resolved (audit-kept, never deleted) at
+# discharge instead of trapping the patient forever.
+DISCHARGE_ALERT_RECENCY_HOURS = 24
 
 # Admission mix for replacement patients: (scenario, weight). Deterioration
 # is never admitted by default — it is showcased via the demo control.
@@ -162,6 +168,27 @@ def _unit_for_bed(bed: str) -> str:
     if bed.startswith("ER"):
         return "Emergency"
     return "Medical Ward"
+
+
+def _as_naive(dt: datetime) -> datetime:
+    """Coerce to naive datetime for safe comparison.
+
+    DB timestamps are timestamp-without-time-zone and the simulator clock
+    is naive; strip tzinfo defensively so a stray aware datetime can never
+    raise TypeError inside the discharge guard.
+    """
+    return dt.replace(tzinfo=None) if dt.tzinfo is not None else dt
+
+
+def _alert_latest_activity(created_at: datetime,
+                           acknowledged_at: datetime | None,
+                           escalated_at: datetime | None) -> datetime:
+    """Latest workflow activity across the alert's nullable timestamps."""
+    return max(
+        _as_naive(d)
+        for d in (created_at, acknowledged_at, escalated_at)
+        if d is not None
+    )
 
 
 def _smoothstep(p: float) -> float:
@@ -488,21 +515,31 @@ class VirtualHospital:
         Guards (all must pass):
         * LOS target reached;
         * deterioration showcase not still in progress;
-        * no active alerts (never discharge a patient with NEW/ACKNOWLEDGED/
-          ESCALATED alerts — incl. user-triggered demo deteriorations).
+        * no *recent* active alerts — an ACTIVE_STATUSES alert blocks
+          discharge only while its latest workflow activity
+          (created/acknowledged/escalated) is within
+          DISCHARGE_ALERT_RECENCY_HOURS of the simulator's clinical `now`.
+          Older alerts are stale workflow state: they no longer block and
+          are resolved (audit-kept) by _discharge_patient.
         """
         if sim.discharge_at is None or now < sim.discharge_at:
             return False
         if sim.scenario in ("gradual_deterioration", "rapid_deterioration"):
             if sim.scenario_elapsed < sim.duration_min:
                 return False
+        cutoff = _as_naive(now) - timedelta(hours=DISCHARGE_ALERT_RECENCY_HOURS)
         active = (
-            session.query(Alert.id)
+            session.query(Alert.created_at, Alert.acknowledged_at,
+                          Alert.escalated_at)
             .filter(Alert.patient_id == sim.db_id,
                     Alert.status.in_(ACTIVE_STATUSES))
-            .first()
+            .all()
         )
-        return active is None
+        for created_at, acknowledged_at, escalated_at in active:
+            if _alert_latest_activity(created_at, acknowledged_at,
+                                      escalated_at) >= cutoff:
+                return False  # fresh active alert: safety guard holds
+        return True
 
     def _discharge_patient(self, session: Session, sim: PatientSim,
                            now: datetime, transitions: list[dict]) -> None:
@@ -519,8 +556,20 @@ class VirtualHospital:
                     Alert.status.in_(ACTIVE_STATUSES))
             .all()
         ):
+            # Only stale alerts can reach here: _discharge_due blocks
+            # discharge while any alert has recent workflow activity.
+            # Records are kept; resolution is workflow cleanup, NOT a claim
+            # that model/clinical risk normalized.
             alert.status = "RESOLVED"
             alert.resolved_at = now
+            write_audit(
+                session, "ALERT_RESOLVED", now,
+                patient_id=row.id, alert_id=alert.id,
+                metadata={
+                    "reason": "Resolved during simulated discharge after "
+                              "alert became stale",
+                },
+            )
             transitions.append({"kind": "alert_resolved", "alert_id": alert.id,
                                 "display_id": sim.display_id, "db_id": row.id})
         row.status = "DISCHARGED"

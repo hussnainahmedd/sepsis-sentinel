@@ -273,3 +273,144 @@ def test_run_pass_emits_admitted_event_with_snapshot(session):
     assert snap["display_id"] == adm["patient_id"]
     assert snap["status"] == "MONITORING"
     assert snap["vitals"] is not None
+
+
+# -- discharge alert recency (stale-alert lifecycle fix) -----------------------
+from app.models.tables import AuditLog  # noqa: E402
+
+
+def _recency_alert(session, patient_id, now, status="NEW",
+                   created_hours_ago=0.0, ack_hours_ago=None, esc_hours_ago=None):
+    a = Alert(
+        patient_id=patient_id, severity="HIGH",
+        created_at=now - timedelta(hours=created_hours_ago),
+        risk_probability=80.0, previous_risk=50.0,
+        trigger_reason="recency-test", status=status,
+        acknowledged_at=(now - timedelta(hours=ack_hours_ago)
+                         if ack_hours_ago is not None else None),
+        escalated_at=(now - timedelta(hours=esc_hours_ago)
+                      if esc_hours_ago is not None else None),
+    )
+    session.add(a)
+    session.commit()
+    return a
+
+
+def _due_patient(session, h, display_id="P-1051"):
+    p = session.query(Patient).filter_by(display_id=display_id).one()
+    h.patients[display_id].discharge_at = h.sim_now - timedelta(minutes=1)
+    return p
+
+
+def test_A_fresh_new_alert_blocks_discharge(session):
+    h = seeded(session)
+    p = _due_patient(session, h)
+    _recency_alert(session, p.id, h.sim_now, status="NEW", created_hours_ago=1.0)
+    _, transitions = h.produce(session, 5)
+    assert transitions == []
+    assert "P-1051" in h.patients
+
+
+def test_B_fresh_acknowledged_alert_blocks_discharge(session):
+    h = seeded(session)
+    p = _due_patient(session, h)
+    _recency_alert(session, p.id, h.sim_now, status="ACKNOWLEDGED",
+                   created_hours_ago=5.0, ack_hours_ago=0.5)
+    _, transitions = h.produce(session, 5)
+    assert transitions == []
+    assert "P-1051" in h.patients
+
+
+def test_C_fresh_escalated_alert_blocks_discharge(session):
+    h = seeded(session)
+    p = _due_patient(session, h)
+    _recency_alert(session, p.id, h.sim_now, status="ESCALATED",
+                   created_hours_ago=10.0, esc_hours_ago=1.0)
+    _, transitions = h.produce(session, 5)
+    assert transitions == []
+    assert "P-1051" in h.patients
+
+
+def test_D_stale_new_alert_no_longer_blocks_discharge(session):
+    h = seeded(session)
+    p = _due_patient(session, h)
+    _recency_alert(session, p.id, h.sim_now, status="NEW", created_hours_ago=30.0)
+    _, transitions = h.produce(session, 5)
+    assert any(t["kind"] == "discharged" for t in transitions)
+    assert "P-1051" not in h.patients
+
+
+def test_E_recent_ack_or_escalation_refreshes_block(session):
+    h = seeded(session)
+    p = _due_patient(session, h)
+    # Old creation, but acknowledgement 2h ago -> still blocks.
+    _recency_alert(session, p.id, h.sim_now, status="ACKNOWLEDGED",
+                   created_hours_ago=30.0, ack_hours_ago=2.0)
+    _, transitions = h.produce(session, 5)
+    assert transitions == []
+    assert "P-1051" in h.patients
+
+    # Old creation, but escalation 2h ago -> still blocks.
+    a = session.query(Alert).filter_by(patient_id=p.id).one()
+    a.status = "ESCALATED"
+    a.acknowledged_at = None
+    a.escalated_at = h.sim_now - timedelta(hours=2.0)
+    session.commit()
+    _, transitions = h.produce(session, 5)
+    assert transitions == []
+    assert "P-1051" in h.patients
+
+
+def test_F_stale_alert_resolved_at_discharge_with_timestamp(session):
+    h = seeded(session)
+    p = _due_patient(session, h)
+    a = _recency_alert(session, p.id, h.sim_now, status="NEW", created_hours_ago=30.0)
+    h.produce(session, 5)
+    a = session.get(Alert, a.id)
+    assert a.status == "RESOLVED"
+    assert a.resolved_at is not None
+
+
+def test_G_stale_resolution_writes_audit_entry(session):
+    h = seeded(session)
+    p = _due_patient(session, h)
+    a = _recency_alert(session, p.id, h.sim_now, status="NEW", created_hours_ago=30.0)
+    h.produce(session, 5)
+    entries = (
+        session.query(AuditLog)
+        .filter(AuditLog.event_type == "ALERT_RESOLVED",
+                AuditLog.alert_id == a.id)
+        .all()
+    )
+    assert len(entries) == 1
+    reason = entries[0].event_metadata.get("reason", "")
+    assert "simulated discharge" in reason and "stale" in reason
+    # Must not claim risk normalized.
+    assert "normalized" not in reason.lower()
+
+
+def test_H_historical_alert_row_preserved_not_deleted(session):
+    h = seeded(session)
+    p = _due_patient(session, h)
+    a = _recency_alert(session, p.id, h.sim_now, status="NEW", created_hours_ago=30.0)
+    n_before = session.query(Alert).count()
+    h.produce(session, 5)
+    assert session.query(Alert).count() == n_before
+    assert session.get(Alert, a.id) is not None
+
+
+def test_K_boundary_exactly_24h_blocks_beyond_is_stale(session):
+    h = seeded(session)
+    p = _due_patient(session, h)
+    sim = h.patients["P-1051"]
+    now = h.sim_now
+    # Boundary semantics: activity at exactly 24h is still "within the last
+    # 24h" (inclusive, >= cutoff) -> blocks. Deterministic. Checked via
+    # _discharge_due with an explicit now (produce() advances the clock
+    # before checking, so the boundary is only exact this way).
+    a = _recency_alert(session, p.id, now, status="NEW", created_hours_ago=24.0)
+    assert h._discharge_due(session, sim, now) is False
+    # One minute older -> stale -> no longer blocks.
+    a.created_at = now - timedelta(hours=24, minutes=1)
+    session.commit()
+    assert h._discharge_due(session, sim, now) is True
