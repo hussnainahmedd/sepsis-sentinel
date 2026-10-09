@@ -1,18 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowUpRight, MessagesSquare, Send, Stethoscope } from "lucide-react";
+import { ArrowUpRight, MessagesSquare, Send, Stethoscope, Trash2 } from "lucide-react";
 import { useClinicalStore } from "../stores/clinicalStore";
+import { useAssistantStore } from "../stores/assistantStore";
 import {
   answerClinicalQuestion, type AssistantReply,
 } from "../services/assistant";
 import { RiskBadge } from "../components/ui";
 import { cn } from "../utils/cn";
-
-interface Message {
-  role: "user" | "assistant";
-  text: string;
-  patientId?: string;
-}
 
 const SUGGESTIONS = [
   "Who is critical right now?",
@@ -23,22 +18,20 @@ const SUGGESTIONS = [
   "Ward round",
 ];
 
-const INTRO =
-  "I read the live board on every question — every bed, unit and alert. " +
-  "Ask me about a patient by bed (ICU-07), by ID (P-1047), or ask for a unit round, " +
-  "the critical list, or the latest alerts. Every number I give you comes from the " +
-  "current patient state, not from memory of an old reading.";
-
 export default function Assistant() {
   const navigate = useNavigate();
   const patients = useClinicalStore((s) => s.patients);
   const alerts = useClinicalStore((s) => s.alerts);
   const sim = useClinicalStore((s) => s.sim);
 
-  const [messages, setMessages] = useState<Message[]>([
-    { role: "assistant", text: INTRO },
-  ]);
+  // Conversation lives in the assistant store (session-persisted), so it
+  // survives navigation between pages — unmounting this component never
+  // clears it. Each NEW question still reads the live board fresh.
+  const messages = useAssistantStore((s) => s.messages);
+  const addMessage = useAssistantStore((s) => s.addMessage);
+  const clearMessages = useAssistantStore((s) => s.clearMessages);
   const [draft, setDraft] = useState("");
+  const [confirmClear, setConfirmClear] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -53,11 +46,8 @@ export default function Assistant() {
       alerts,
       simTime: sim?.sim_time ?? null,
     });
-    setMessages((m) => [
-      ...m,
-      { role: "user", text },
-      { role: "assistant", text: reply.text, patientId: reply.patientId },
-    ]);
+    addMessage({ role: "user", text });
+    addMessage({ role: "assistant", text: reply.text, patientId: reply.patientId });
     setDraft("");
   };
 
@@ -93,6 +83,20 @@ export default function Assistant() {
       <div className="grid gap-4 xl:grid-cols-[1fr_300px]">
         {/* chat column */}
         <section className="panel flex min-h-[560px] flex-col overflow-hidden">
+          <div className="flex items-center justify-between border-b border-line px-5 py-2.5">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-fog-500">
+              Conversation
+            </p>
+            <button
+              onClick={() => setConfirmClear(true)}
+              disabled={messages.length <= 1}
+              className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] font-medium text-fog-500 transition-colors hover:bg-ink-800 hover:text-critical disabled:cursor-not-allowed disabled:opacity-40"
+              title="Clear conversation history"
+              aria-label="Clear conversation history"
+            >
+              <Trash2 size={13} /> Clear chat
+            </button>
+          </div>
           <div ref={scrollRef} className="flex-1 space-y-4 overflow-y-auto px-5 py-5">
             {messages.map((m, i) => (
               <div
@@ -236,6 +240,47 @@ export default function Assistant() {
           </div>
         </aside>
       </div>
+
+      {/* clear-chat confirmation */}
+      {confirmClear && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/60 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="clear-chat-title"
+          onClick={() => setConfirmClear(false)}
+        >
+          <div
+            className="panel w-full max-w-sm p-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 id="clear-chat-title" className="font-display text-[15px] font-semibold text-fog-100">
+              Clear conversation?
+            </h2>
+            <p className="mt-2 text-[13px] leading-relaxed text-fog-400">
+              This removes the current chat history from this session. Clinical
+              records, patients, alerts and audit logs are not affected.
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                onClick={() => setConfirmClear(false)}
+                className="rounded-lg border border-line px-4 py-2 text-[13px] font-medium text-fog-300 hover:bg-ink-800"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => {
+                  clearMessages();
+                  setConfirmClear(false);
+                }}
+                className="rounded-lg bg-critical px-4 py-2 text-[13px] font-medium text-white hover:bg-critical-deep"
+              >
+                Clear chat
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

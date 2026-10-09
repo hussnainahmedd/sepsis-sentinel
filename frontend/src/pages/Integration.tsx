@@ -1,15 +1,6 @@
-import { ArrowRight, Database, MonitorSmartphone, Server, Workflow } from "lucide-react";
+import { Database, MonitorSmartphone, Server, Workflow } from "lucide-react";
 import { cn } from "../utils/cn";
-
-const FLOW = [
-  { label: "Hospital Information System", sub: "EHR / HIS", status: "PLANNED" },
-  { label: "HL7 / FHIR Interface Engine", sub: "Interoperability layer", status: "PLANNED" },
-  { label: "Clinical Data Pipeline", sub: "Normalisation + validation", status: "CONNECTED" },
-  { label: "Temporal Feature Engineering", sub: "Trends, deltas, rolling windows", status: "CONNECTED" },
-  { label: "AI Risk Engine", sub: "DEMO-RISK-v1", status: "CONNECTED" },
-  { label: "Alert & Escalation System", sub: "Dedup + cooldown", status: "CONNECTED" },
-  { label: "Clinical Command Dashboard", sub: "This interface", status: "CONNECTED" },
-];
+import { ArchitectureDiagram } from "../components/ArchitectureDiagram";
 
 const SOURCES = [
   {
@@ -63,30 +54,17 @@ export default function Integration() {
       <section className="panel p-5">
         <div className="flex items-center gap-2">
           <Workflow size={16} className="text-clinical-400" />
-          <h2 className="font-display text-[15px] font-semibold text-fog-100">Production Data Flow</h2>
+          <h2 className="font-display text-[15px] font-semibold text-fog-100">System Architecture</h2>
         </div>
-        <div className="mt-5 flex flex-col gap-2 lg:flex-row lg:items-stretch">
-          {FLOW.map((step, i) => (
-            <div key={step.label} className="flex items-center gap-2 lg:flex-1">
-              <div className={cn(
-                "w-full rounded-lg border px-3 py-3",
-                step.status === "CONNECTED" ? "border-line bg-ink-800/70" : "border-dashed border-line bg-ink-900",
-              )}>
-                <p className="text-[12.5px] font-semibold leading-snug text-fog-100">{step.label}</p>
-                <p className="mt-0.5 text-[11px] leading-snug text-fog-500">{step.sub}</p>
-                <p className="mt-2"><StatusTag status={step.status} /></p>
-              </div>
-              {i < FLOW.length - 1 && (
-                <ArrowRight size={15} className="hidden shrink-0 text-fog-500 lg:block" />
-              )}
-            </div>
-          ))}
+        <div className="mt-4 overflow-x-auto">
+          <ArchitectureDiagram />
         </div>
         <p className="mt-4 text-xs leading-relaxed text-fog-500">
           The simulator implements the same observation contract (patient, timestamp, source,
           measurement, value, unit, quality) that an HL7 ORU message or FHIR Observation
           resource would be normalised into — so the risk engine cannot tell the difference,
-          and neither can the audit trail.
+          and neither can the audit trail. Dashed boxes are planned hospital integration:
+          not connected, not collecting data.
         </p>
       </section>
 

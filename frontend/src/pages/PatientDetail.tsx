@@ -36,6 +36,27 @@ const LIVE_VITAL_UNITS: Record<string, string> = Object.fromEntries(
  *  stride cap so an all-day open tab cannot grow the chart arrays. */
 const MAX_LIVE_POINTS_PER_VITAL = 900;
 
+/** Merge HTTP-fetched observations with live-merged WS points instead of
+ *  overwriting: a fetch that resolves after a live merge must not discard
+ *  the newer points, otherwise the chart briefly disagrees with the vitals
+ *  strip until the next WS update. Deduplicates on (timestamp, type). */
+function mergeObservationArrays(base: Observation[], live: Observation[]): Observation[] {
+  const seen = new Set(base.map((o) => `${o.measurement_type}|${o.timestamp}`));
+  const extra = live.filter((o) => !seen.has(`${o.measurement_type}|${o.timestamp}`));
+  return [...base, ...extra].sort(
+    (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime(),
+  );
+}
+
+/** Same preservation for the risk trajectory series. */
+function mergeRiskArrays(base: RiskPoint[], live: RiskPoint[]): RiskPoint[] {
+  const seen = new Set(base.map((p) => p.timestamp));
+  const extra = live.filter((p) => !seen.has(p.timestamp));
+  return [...base, ...extra].sort(
+    (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime(),
+  );
+}
+
 export default function PatientDetail() {
   const { id } = useParams<{ id: string }>();
   const patient = useClinicalStore((s) => (id ? s.patients[id] : undefined));
@@ -61,8 +82,10 @@ export default function PatientDetail() {
     ])
       .then(([rh, obs, tl]) => {
         if (cancelled) return;
-        setRiskHistory(rh);
-        setObservations(obs);
+        // Preserve live-merged points newer than this fetch (see
+        // mergeObservationArrays) instead of overwriting them.
+        setRiskHistory((prev) => mergeRiskArrays(rh, prev));
+        setObservations((prev) => mergeObservationArrays(obs, prev));
         setTimeline(tl);
       })
       .catch(() => {})

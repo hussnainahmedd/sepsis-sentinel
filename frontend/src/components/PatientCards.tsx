@@ -35,17 +35,17 @@ function VitalTile({
   bad?: boolean;
 }) {
   return (
-    <div className="rounded-xl border border-line/80 bg-ink-800 px-2 py-2.5 text-center">
+    <div className="min-w-0 rounded-xl border border-line/80 bg-ink-800 px-2 py-2.5 text-center">
       <p
         className={cn(
-          "tnum text-[15px] font-bold leading-none",
+          "tnum whitespace-nowrap text-[15px] font-bold leading-none",
           bad ? "text-high" : "text-fog-100",
         )}
       >
         {value}
         <span className="ml-0.5 text-[9.5px] font-semibold text-fog-500">{unit}</span>
       </p>
-      <p className="mt-1.5 text-[9.5px] font-bold uppercase tracking-[0.08em] text-fog-500">
+      <p className="mt-1.5 truncate text-[9.5px] font-bold uppercase tracking-[0.08em] text-fog-500">
         {label}
       </p>
     </div>
@@ -81,15 +81,15 @@ export function PatientCard({
       <div className="p-5">
         {/* identity header */}
         <div className="flex items-start justify-between gap-3">
-          <div>
-            <p className="text-[19px] font-bold leading-none tracking-tight text-fog-100">
+          <div className="min-w-0">
+            <p className="truncate text-[19px] font-bold leading-none tracking-tight text-fog-100">
               {p.bed}
             </p>
-            <p className="mt-1.5 flex items-center gap-1.5 text-[11.5px] text-fog-500">
-              <span className="rounded-md bg-ink-750 px-1.5 py-0.5 font-semibold text-fog-300">
+            <p className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px] text-fog-500">
+              <span className="whitespace-nowrap rounded-md bg-ink-750 px-1.5 py-0.5 font-semibold text-fog-300">
                 {p.display_id}
               </span>
-              {p.age_group} · {p.sex}
+              <span className="whitespace-nowrap">{p.age_group} · {p.sex}</span>
             </p>
           </div>
           <RiskBadge level={p.risk_level} />
@@ -127,12 +127,12 @@ export function PatientCard({
         )}
 
         {/* footer strip */}
-        <div className="mt-4 flex items-center justify-between border-t border-line/80 pt-3 text-[11.5px] text-fog-500">
-          <span className="tnum font-medium text-fog-300">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line/80 pt-3 text-[11.5px] text-fog-500">
+          <span className="tnum whitespace-nowrap font-medium text-fog-300">
             BP {fmtVital(v?.systolic_bp ?? null)}/{fmtVital(v?.diastolic_bp ?? null)} mmHg
             {v?.mean_arterial_pressure != null && ` · MAP ${fmtVital(v.mean_arterial_pressure)}`}
           </span>
-          <span>Updated {fmtAgo(p.last_update, simTime)}</span>
+          <span className="whitespace-nowrap">Updated {fmtAgo(p.last_update, simTime)}</span>
         </div>
         {/* V1 hourly model state — compact, policy-derived */}
         <div className="mt-2.5 flex items-center justify-between">
@@ -186,7 +186,7 @@ export function GroupedPatientCards({
                 </span>
               )}
             </div>
-            <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
+            <div className="grid gap-5 sm:grid-cols-2 2xl:grid-cols-3">
               {items.map((p) => (
                 <PatientCard key={p.display_id} patient={p} simTime={simTime} />
               ))}

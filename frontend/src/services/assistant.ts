@@ -59,6 +59,15 @@ function trendText(p: Patient): string {
     : `falling (${Math.round(d)} points in 30 min)`;
 }
 
+/** Contributor delta with FP-safe display: +0.10000000000000142 → "+0.1".
+ *  One decimal is the clinically informative precision for 30-min deltas;
+ *  the sign is preserved, and -0 is normalised to 0. */
+export function fmtDelta(d: number): string {
+  const rounded = Math.round(d * 10) / 10;
+  const v = Object.is(rounded, -0) ? 0 : rounded;
+  return `${v > 0 ? "+" : ""}${v.toFixed(1)}`;
+}
+
 export function patientBrief(p: Patient): string {
   const lines: string[] = [
     `${p.bed} · ${p.display_id} (${p.unit}, ${p.age_group} ${p.sex})`,
@@ -98,7 +107,7 @@ function whyBrief(p: Patient): string {
     .map(
       (c) =>
         `• ${c.label}: ${c.value === null ? "—" : `${c.value}${c.unit ? ` ${c.unit}` : ""}`}` +
-        `${c.delta !== null && c.delta !== 0 ? ` (${c.delta > 0 ? "+" : ""}${c.delta} in 30 min)` : ""} — ${Math.round(c.contribution * 100)}% of the current score`,
+        `${c.delta !== null && c.delta !== 0 ? ` (${fmtDelta(c.delta)} in 30 min)` : ""} — ${Math.round(c.contribution * 100)}% of the current score`,
     )
     .join("\n");
   return (

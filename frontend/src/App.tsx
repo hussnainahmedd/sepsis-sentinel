@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { api } from "./services/api";
 import { clinicalSocket } from "./services/socket";
+import { createSimPoller } from "./services/simClock";
 import type { WsEvent } from "./types/contracts";
 import { useClinicalStore } from "./stores/clinicalStore";
 import { Sidebar, MobileNav } from "./layout/Sidebar";
@@ -66,24 +67,38 @@ function useBootstrap() {
     };
   }, [applyEvent, setAlerts, setConnected, setLoaded, setPatients, setSim]);
 
-  // Polling fallback: if the socket drops, keep the board honest at 5s.
+  // Live simulation clock: the backend broadcasts `simulation.status`
+  // only on discrete transitions (start/pause/resume/reset), so a
+  // WS-only clock freezes between them. Poll the authoritative simStatus
+  // while the tab is visible — WS events still land instantly for
+  // pause/resume. See services/simClock.ts for the overlap guard.
+  useEffect(() => {
+    const poller = createSimPoller({
+      onSim: setSim,
+      isVisible: () => document.visibilityState === "visible",
+    });
+    poller.start();
+    return () => poller.stop();
+  }, [setSim]);
+
+  // Polling fallback: if the socket drops, keep patients/alerts honest
+  // at 5s. (simStatus is covered by the live-clock poll above.)
   useEffect(() => {
     if (connected) return;
     const t = window.setInterval(async () => {
       try {
-        const [patients, alerts, sim] = await Promise.all([
-          api.patients(), api.alerts(), api.simStatus(),
+        const [patients, alerts] = await Promise.all([
+          api.patients(), api.alerts(),
         ]);
         setPatients(patients);
         setAlerts(alerts);
-        setSim(sim);
         bumpPoll();
       } catch {
         /* still offline */
       }
     }, 5000);
     return () => window.clearInterval(t);
-  }, [connected, bumpPoll, setAlerts, setPatients, setSim]);
+  }, [connected, bumpPoll, setAlerts, setPatients]);
 }
 
 function BootScreen() {
