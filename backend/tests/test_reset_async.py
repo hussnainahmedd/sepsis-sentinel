@@ -43,6 +43,9 @@ def _quiesce(monkeypatch):
     hospital.resetting = False
     hospital.pass_in_flight = False
     hospital.reset_state = "idle"
+    hospital.reset_stage = None
+    hospital.reset_pass_completed = 0
+    hospital.reset_pass_total = 0
     hospital.reset_started_at = None
     hospital.reset_finished_at = None
     hospital.reset_error = None
@@ -80,6 +83,46 @@ def test_reset_status_initial_shape(client):
     assert s["finished_at"] is None
     assert s["duration_s"] is None
     assert s["error"] is None
+    # Reset progress keys are always present (additive, backward
+    # compatible): no stage and zeroed counters when idle.
+    assert s["stage"] is None
+    assert s["pass_completed"] == 0
+    assert s["pass_total"] == 0
+
+
+def test_reset_status_reports_stage_while_running(client, monkeypatch):
+    """The stage is observable mid-reset and clears on completion."""
+    _slow_sync(monkeypatch, seconds=3)
+    r = client.post("/api/v1/simulation/demo/start")
+    assert r.status_code == 202
+    # The worker may already have advanced past the wait phase by the
+    # time this GET lands — either in-flight stage is fine.
+    s = client.get("/api/v1/simulation/reset/status").json()
+    assert s["state"] == "running"
+    assert s["stage"] in ("wait-for-clinical-pass", "wipe+reseed")
+    assert s["pass_completed"] == 0
+    assert s["pass_total"] == 0
+    done = _wait_for_state(client)
+    assert done["state"] == "completed"
+    assert done["stage"] is None
+
+
+def test_run_backfill_reports_progress(monkeypatch):
+    """progress_cb(completed, total) fires once per pass; the default
+    None keeps the historical behavior."""
+    from app.services import clinical_loop
+
+    calls: list = []
+    monkeypatch.setattr(clinical_loop, "run_pass", lambda *a, **k: [])
+    clinical_loop.run_backfill(
+        session=None, hospital=hospital,
+        total_minutes=10.0, step_minutes=5.0,
+        progress_cb=lambda c, t: calls.append((c, t)))
+    assert calls == [(1, 2), (2, 2)]
+    # No callback: still runs every pass without error.
+    clinical_loop.run_backfill(
+        session=None, hospital=hospital,
+        total_minutes=10.0, step_minutes=5.0)
 
 
 def test_demo_start_returns_202_promptly(client, monkeypatch):
@@ -166,6 +209,8 @@ def test_reset_failure_observable_and_recoverable(client, monkeypatch):
     loop stays paused (never silently healthy), and a retry recovers."""
 
     def boom(kind):
+        # Mirror the real _do_reset_sync: stage is "wipe" when the wipe blows up.
+        hospital.reset_stage = "wipe"
         raise RuntimeError("simulated catastrophic wipe failure")
 
     monkeypatch.setattr(simulation_api, "_do_reset_sync", boom)
@@ -174,7 +219,7 @@ def test_reset_failure_observable_and_recoverable(client, monkeypatch):
     done = _wait_for_state(client)
     assert done["state"] == "failed"
     assert done["error"] is not None
-    assert "wipe+reseed" in done["error"]
+    assert "wipe" in done["error"]
     assert "catastrophic" not in done["error"]
     assert "Traceback" not in done["error"]
     # Never silently healthy: the clinical loop remains paused.
@@ -205,15 +250,37 @@ def test_demo_start_guard_still_enforced(client, monkeypatch):
 
 def test_demo_start_end_to_end_deterministic(client):
     """Full real reseed through the async path: 202 fast, eventual
-    completion, deterministic 24-patient census."""
+    completion, deterministic 24-patient census. While running,
+    reset/status explicitly identifies the backfill phase and the pass
+    counter increases throughout it."""
     t0 = time.monotonic()
     r = client.post("/api/v1/simulation/demo/start")
     dt = time.monotonic() - t0
     assert r.status_code == 202, r.text
     assert dt < 5.0, f"202 took {dt:.1f}s"
-    done = _wait_for_state(client, timeout=180.0)
+
+    # Sample progress mid-flight: the V1 backfill phase must be
+    # explicitly identified and pass_completed must increase.
+    samples: list[tuple] = []
+    deadline = time.monotonic() + 180.0
+    done = None
+    while time.monotonic() < deadline:
+        s = client.get("/api/v1/simulation/reset/status").json()
+        samples.append((s["stage"], s["pass_completed"], s["pass_total"]))
+        if s["state"] in ("completed", "failed"):
+            done = s
+            break
+        time.sleep(1.0)
+    assert done is not None, "reset never reached a terminal state"
     assert done["state"] == "completed", done
     assert done["duration_s"] is not None and done["duration_s"] > 0
+
+    stages = {stage for stage, _, _ in samples}
+    assert "backfill" in stages, f"backfill phase never identified: {stages}"
+    counts = [c for _, c, _ in samples]
+    assert max(counts) > min(counts), "pass_completed never increased"
+    assert done["pass_completed"] == 72 == done["pass_total"]
+
     patients = client.get("/api/v1/patients").json()
     assert len(patients) == 24
     assert hospital.mode == "EVENT_DEMO"

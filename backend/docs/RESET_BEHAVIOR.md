@@ -10,7 +10,7 @@ failure handling, and recovery.
 | State | Meaning |
 |---|---|
 | `idle` | No reset has run (or the last outcome was consumed by a new request). |
-| `running` | A reset is in progress. `started_at` is set; `duration_s` grows. |
+| `running` | A reset is in progress. `started_at` is set; `duration_s` grows. `stage` identifies the phase (`wait-for-clinical-pass` → `wipe` → `backfill` → `audit`); during `backfill` (the 72-pass reseed that includes the V1 hourly inference) `pass_completed`/`pass_total` track progress 0..72. |
 | `completed` | The reseed finished; the clinical loop resumed; clients were told to refetch. |
 | `failed` | The reset raised. `error` holds a **sanitized** message (phase only, never SQL/traceback). |
 

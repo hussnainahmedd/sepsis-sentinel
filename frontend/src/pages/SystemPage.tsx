@@ -70,7 +70,7 @@ export default function SystemPage() {
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
-  const { resetting, runReset } = useResetFlow(setNotice);
+  const { resetting, resetProgress, runReset } = useResetFlow(setNotice);
 
   useEffect(() => {
     let cancelled = false;
@@ -190,7 +190,8 @@ export default function SystemPage() {
             {resetting && (
               <p className="mt-3 flex items-center gap-2 text-xs font-medium text-fog-300" aria-live="polite">
                 <span className="h-2 w-2 animate-pulse rounded-full bg-moderate" />
-                Resetting simulation — the virtual hospital is being rebuilt. Controls are
+                Resetting simulation — the virtual hospital is being rebuilt
+                {resetProgress ? ` (${resetProgress})` : ""}. Controls are
                 disabled until it completes.
               </p>
             )}

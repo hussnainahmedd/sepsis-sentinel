@@ -21,7 +21,7 @@ export default function CommandCenter() {
   const [unit, setUnit] = useState("All Units");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
-  const { resetting, runReset } = useResetFlow(setNotice);
+  const { resetting, resetProgress, runReset } = useResetFlow(setNotice);
 
   const list = useMemo(() => Object.values(patients), [patients]);
   const counts = useMemo(() => {
@@ -269,7 +269,8 @@ export default function CommandCenter() {
             {resetting && (
               <p className="mt-2.5 flex items-center gap-2 text-[11px] font-medium text-fog-300" aria-live="polite">
                 <span className="h-2 w-2 animate-pulse rounded-full bg-moderate" />
-                Resetting simulation — rebuilding the virtual hospital…
+                Resetting simulation — rebuilding the virtual hospital
+                {resetProgress ? ` (${resetProgress})` : ""}…
               </p>
             )}
             {notice && (

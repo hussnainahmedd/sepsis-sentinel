@@ -58,6 +58,14 @@ def reset_status_payload() -> dict:
         "finished_at": finished,
         "duration_s": duration,
         "error": hospital.reset_error,
+        # Reset progress (additive — older clients ignore these keys):
+        # stage is wait-for-clinical-pass | wipe | backfill | audit while a
+        # reset runs, None otherwise. "backfill" is the 72-pass reseed that
+        # includes the V1 hourly inference; pass_completed/pass_total track
+        # it 0..72.
+        "stage": hospital.reset_stage,
+        "pass_completed": hospital.reset_pass_completed,
+        "pass_total": hospital.reset_pass_total,
     }
 
 router = APIRouter(prefix="/api/v1/simulation", tags=["simulation"])
@@ -101,12 +109,14 @@ def _reset_database(session: Session) -> None:
         raise
 
 
-def bootstrap(session: Session) -> None:
+def bootstrap(session: Session, progress_cb=None) -> None:
     """Seed the hospital and generate the 6h history. Idempotent: used at
-    startup and by RESET DEMO so every judging run starts identically."""
+    startup and by RESET DEMO so every judging run starts identically.
+    progress_cb(completed, total) is forwarded to the backfill when given
+    (reset progress reporting); None keeps the historical behavior."""
     sim_start = datetime.now().replace(microsecond=0)
     hospital.seed(session, sim_start)
-    clinical_loop.run_backfill(session, hospital)
+    clinical_loop.run_backfill(session, hospital, progress_cb=progress_cb)
     session_rec = SimulationSession(
         started_at=sim_start,
         speed=hospital.minutes_per_tick * 60,
@@ -176,10 +186,22 @@ def _do_reset_sync(kind: str) -> None:
     """
     session = SessionLocal()
     try:
+        hospital.reset_stage = "wipe"
         log.info("reset %s: wiping database", kind)
         _reset_database(session)
         log.info("reset %s: wipe complete; reseeding", kind)
-        bootstrap(session)
+
+        hospital.reset_stage = "backfill"
+        hospital.reset_pass_completed = 0
+
+        def _backfill_progress(completed: int, total: int) -> None:
+            # Runs in this worker thread; plain attribute writes are
+            # atomic under the GIL and safe for the status endpoint to
+            # read from the event loop.
+            hospital.reset_pass_completed = completed
+            hospital.reset_pass_total = total
+
+        bootstrap(session, progress_cb=_backfill_progress)
         log.info("reset %s: reseed complete", kind)
     finally:
         session.close()
@@ -198,7 +220,11 @@ async def _reset_worker(kind: str, audit_event: str | None,
     (see docs/RESET_BEHAVIOR.md).
     """
     t_start = time.monotonic()
+    # Fallback phase label for failures before _do_reset_sync sets a
+    # stage; the thread-owned stages (wipe/backfill) take precedence via
+    # hospital.reset_stage whenever present.
     phase = "wait-for-clinical-pass"
+    hospital.reset_stage = phase
     try:
         # Wait for an in-flight clinical pass to ACTUALLY finish — no
         # arbitrary timeout. The pass runs in a worker thread, so the
@@ -215,10 +241,10 @@ async def _reset_worker(kind: str, audit_event: str | None,
                             "(%.0fs)", kind, waited)
         if waited > 0:
             log.info("reset %s: clinical pass clear after %.1fs", kind, waited)
-        phase = "wipe+reseed"
         await asyncio.to_thread(_do_reset_sync, kind)
         if audit_event:
             phase = "audit"
+            hospital.reset_stage = phase
             session = SessionLocal()
             try:
                 write_audit(session, audit_event, hospital.sim_now,
@@ -228,6 +254,7 @@ async def _reset_worker(kind: str, audit_event: str | None,
                 session.close()
         hospital.resetting = False
         hospital.reset_state = RESET_COMPLETED
+        hospital.reset_stage = None
         hospital.reset_finished_at = _utcnow_iso()
         hospital.reset_error = None
         log.info("reset %s: completed in %.1fs",
@@ -235,15 +262,20 @@ async def _reset_worker(kind: str, audit_event: str | None,
         await _broadcast_status()
         await _broadcast_reset()
     except Exception:
+        # Prefer the live stage (set by the worker thread) over the local
+        # fallback so the reported phase is the one that actually failed.
+        failed_stage = hospital.reset_stage or phase
         hospital.reset_state = RESET_FAILED
+        hospital.reset_stage = None
         hospital.reset_finished_at = _utcnow_iso()
         # Sanitized: phase only, never the traceback/SQL (those stay in
         # the server log below).
         hospital.reset_error = (
-            f"Reset failed during {phase}. Check the server logs for details."
+            f"Reset failed during {failed_stage}. "
+            "Check the server logs for details."
         )
         log.exception("reset %s: FAILED during %s after %.1fs",
-                      kind, phase, time.monotonic() - t_start)
+                      kind, failed_stage, time.monotonic() - t_start)
     finally:
         if _reset_lock.locked():
             _reset_lock.release()
@@ -263,6 +295,9 @@ async def _schedule_reset(kind: str, audit_event: str | None,
     await _reset_lock.acquire()
     try:
         hospital.reset_state = RESET_RUNNING
+        hospital.reset_stage = "wait-for-clinical-pass"
+        hospital.reset_pass_completed = 0
+        hospital.reset_pass_total = 0
         hospital.reset_started_at = _utcnow_iso()
         hospital.reset_finished_at = None
         hospital.reset_error = None
@@ -273,6 +308,7 @@ async def _schedule_reset(kind: str, audit_event: str | None,
         asyncio.create_task(_reset_worker(kind, audit_event, audit_metadata))
     except Exception:
         hospital.reset_state = RESET_IDLE
+        hospital.reset_stage = None
         hospital.resetting = False
         if _reset_lock.locked():
             _reset_lock.release()

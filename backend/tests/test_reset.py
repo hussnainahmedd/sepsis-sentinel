@@ -148,6 +148,9 @@ def _stub_hospital(**overrides):
         resetting = False
         pass_in_flight = True
         reset_state = "idle"
+        reset_stage = None
+        reset_pass_completed = 0
+        reset_pass_total = 0
         reset_started_at = None
         reset_finished_at = None
         reset_error = None
@@ -175,6 +178,7 @@ def _run_worker(stub, monkeypatch, kind="reset", sync_fn=None):
     lock = simulation_api._reset_lock
     assert not lock.locked()
     stub.resetting = True  # scheduler raises this before spawning the worker
+    stub.reset_stage = "wait-for-clinical-pass"  # as _schedule_reset sets it
 
     async def main():
         await lock.acquire()
@@ -233,6 +237,9 @@ def test_reset_worker_failure_is_observable_and_safe(monkeypatch):
     assert stub.resetting is True  # loop stays paused, not silently healthy
     assert stub.reset_finished_at is not None
     assert stub.reset_error is not None
-    assert "wipe+reseed" in stub.reset_error
+    # The boom replaced _do_reset_sync wholesale, so the stage never
+    # advanced past the scheduler-set wait-for-clinical-pass — and the
+    # failure message names it (sanitized, no traceback content).
+    assert "wait-for-clinical-pass" in stub.reset_error
     assert "simulated wipe explosion" not in stub.reset_error
     assert "Traceback" not in stub.reset_error

@@ -33,6 +33,18 @@ from app.simulator.engine import hospital
 from app.websocket.manager import manager
 
 
+# Production logging: Render captures the process's stdout/stderr stream,
+# but the stdlib root logger ships with no handlers, so `sepsis.*` INFO
+# logs are silently dropped (only WARNING+ reach the last-resort stderr
+# handler). Configure a minimal stdout handler exactly once — guarded so
+# a host that already configured logging (uvicorn, gunicorn, pytest) is
+# left untouched and its own access logs keep working as before.
+# Secret hygiene: no token, password, key, or credential may ever appear
+# in a log call (verified by grep over backend/app).
+if not logging.getLogger().handlers:
+    logging.basicConfig(level=logging.INFO)
+
+
 async def _engine_loop() -> None:
     """One clinical pass per second while the simulation runs. Each pass:
     generate observations -> persist -> compute risk -> evaluate alerts

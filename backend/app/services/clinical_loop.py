@@ -139,7 +139,13 @@ def run_pass(session: Session, hospital: VirtualHospital,
 
 
 def run_backfill(session: Session, hospital: VirtualHospital,
-                 total_minutes: float = 360.0, step_minutes: float = 5.0) -> None:
+                 total_minutes: float = 360.0, step_minutes: float = 5.0,
+                 progress_cb=None) -> None:
+    """Run the 6h history backfill. progress_cb(completed, total) fires
+    after each pass when given — used by the reset worker to publish
+    backfill progress; None keeps the historical call signature."""
     steps = int(total_minutes / step_minutes)
-    for _ in range(steps):
+    for i in range(steps):
         run_pass(session, hospital, step_minutes)
+        if progress_cb is not None:
+            progress_cb(i + 1, steps)

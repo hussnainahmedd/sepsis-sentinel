@@ -150,6 +150,12 @@ export interface ResetStatus {
   duration_s: number | null;
   /** Sanitized failure reason; never a traceback. */
   error: string | null;
+  /** Reset stage while running (absent on old builds). "backfill" is the
+   *  72-pass reseed that includes the V1 hourly inference. */
+  stage?: "wait-for-clinical-pass" | "wipe" | "backfill" | "audit" | null;
+  /** Backfill progress while running (absent on old builds). */
+  pass_completed?: number;
+  pass_total?: number;
 }
 
 export interface TimelineEvent {

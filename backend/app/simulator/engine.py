@@ -253,6 +253,15 @@ class VirtualHospital:
     reset_started_at: str | None = None
     reset_finished_at: str | None = None
     reset_error: str | None = None
+    # Observable reset progress (same managers, plus the backfill progress
+    # callback in _do_reset_sync). Additive only: older frontends ignore
+    # the extra keys. Stage is one of wait-for-clinical-pass | wipe |
+    # backfill | audit, or None when no reset is running. "backfill" is the
+    # 72-pass reseed that includes the V1 hourly inference; the pass
+    # counters track it (BACKFILL_MINUTES/step = 72 passes).
+    reset_stage: str | None = None
+    reset_pass_completed: int = 0
+    reset_pass_total: int = 0
 
     # -- seeding ------------------------------------------------------------
     def seed(self, session: Session, sim_start: datetime) -> None:

@@ -23,6 +23,8 @@ export type ResetNotice = { kind: "ok" | "err"; text: string } | null;
  */
 export function useResetFlow(setNotice: (n: ResetNotice) => void) {
   const [resetting, setResetting] = useState(false);
+  /** Human-readable reset progress ("pass 41/72") while resetting. */
+  const [resetProgress, setResetProgress] = useState<string | null>(null);
   const refreshAll = useClinicalStore((s) => s.refreshAll);
   const cancelledRef = useRef(false);
   useEffect(() => () => {
@@ -33,6 +35,22 @@ export function useResetFlow(setNotice: (n: ResetNotice) => void) {
     try {
       const s = await waitForResetStatus(api.resetStatus, {
         isCancelled: () => cancelledRef.current,
+        onProgress: (st) => {
+          if (cancelledRef.current) return;
+          if (st.state !== "running") {
+            setResetProgress(null);
+            return;
+          }
+          if (st.pass_total && st.pass_total > 0) {
+            setResetProgress(`pass ${st.pass_completed ?? 0}/${st.pass_total}`);
+          } else if (st.stage === "wait-for-clinical-pass") {
+            setResetProgress("waiting for the clinical pass to finish");
+          } else if (st.stage === "audit") {
+            setResetProgress("finalizing");
+          } else {
+            setResetProgress("rebuilding the virtual hospital");
+          }
+        },
       });
       if (cancelledRef.current) return;
       if (s.state === "completed") {
@@ -89,5 +107,5 @@ export function useResetFlow(setNotice: (n: ResetNotice) => void) {
     [resetting, setNotice, trackToCompletion],
   );
 
-  return { resetting, runReset };
+  return { resetting, resetProgress, runReset };
 }

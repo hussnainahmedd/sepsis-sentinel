@@ -12,12 +12,15 @@ export async function waitForResetStatus(
   opts: {
     intervalMs?: number;
     isCancelled?: () => boolean;
+    /** Fires with every polled status (including the terminal one). */
+    onProgress?: (s: ResetStatus) => void;
   } = {},
 ): Promise<ResetStatus> {
   const intervalMs = opts.intervalMs ?? 2000;
   for (;;) {
     if (opts.isCancelled?.()) throw new Error("reset polling cancelled");
     const status = await getStatus();
+    opts.onProgress?.(status);
     if (
       status.state === "completed" ||
       status.state === "failed" ||
