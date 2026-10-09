@@ -132,6 +132,24 @@ export interface SimStatus {
   sim_time: string | null;
   session_started_at: string | null;
   patient_count: number;
+  /** Reset lifecycle: idle|running|completed|failed (absent on old builds). */
+  reset_state?: string;
+}
+
+/** POST /simulation/reset and /simulation/demo/start return 202 with this. */
+export interface ResetAccepted {
+  accepted: boolean;
+  state: "running";
+}
+
+/** GET /simulation/reset/status — observable reset lifecycle. */
+export interface ResetStatus {
+  state: "idle" | "running" | "completed" | "failed";
+  started_at: string | null;
+  finished_at: string | null;
+  duration_s: number | null;
+  /** Sanitized failure reason; never a traceback. */
+  error: string | null;
 }
 
 export interface TimelineEvent {

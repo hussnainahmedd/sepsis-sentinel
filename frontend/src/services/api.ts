@@ -1,6 +1,6 @@
 import type {
   Analytics, ClinicalAlert, DashboardSummary, Observation, Patient,
-  RiskPoint, SimStatus, SystemStatus, TimelineEvent,
+  ResetAccepted, ResetStatus, RiskPoint, SimStatus, SystemStatus, TimelineEvent,
 } from "../types/contracts";
 import { getDemoToken } from "./demoToken";
 
@@ -42,6 +42,21 @@ export class DemoServerError extends Error {
     this.name = "DemoServerError";
   }
 }
+/** Backend returned 409: a reset is already running. Not a failure —
+ *  callers should track the in-progress reset instead of retrying. */
+export class DemoResetConflictError extends Error {
+  constructor() {
+    super("A reset is already in progress.");
+    this.name = "DemoResetConflictError";
+  }
+}
+/** A background reset finished in the failed state (sanitized message). */
+export class DemoResetFailedError extends Error {
+  constructor(message: string) {
+    super(message || "The reset failed.");
+    this.name = "DemoResetFailedError";
+  }
+}
 
 /** Centralized protected-request mechanism for demo-control endpoints.
  *  Reads the token from sessionStorage and sends it as X-Demo-Token.
@@ -62,6 +77,7 @@ async function protectedReq<T>(path: string, init: RequestInit = {}): Promise<T>
     throw new DemoRequestFailedError();
   }
   if (res.status === 401 || res.status === 403) throw new DemoAccessDeniedError();
+  if (res.status === 409) throw new DemoResetConflictError();
   if (res.status >= 500) throw new DemoServerError();
   if (!res.ok) throw new DemoRequestFailedError();
   return res.json() as Promise<T>;
@@ -76,6 +92,9 @@ export function demoErrorMessage(err: unknown): string {
     return "Demo access token was rejected. Check the token in System → Demo Access.";
   if (err instanceof DemoServerError)
     return "The backend failed to complete the action. Check the server logs and try again.";
+  if (err instanceof DemoResetConflictError)
+    return "A reset is already in progress. Tracking its progress below.";
+  if (err instanceof DemoResetFailedError) return err.message;
   return "Demo action failed. Check the backend connection and try again.";
 }
 
@@ -104,9 +123,11 @@ export const api = {
   simStart: () => req<SimStatus>("/api/v1/simulation/start", { method: "POST" }),
   simPause: () => req<SimStatus>("/api/v1/simulation/pause", { method: "POST" }),
   simResume: () => req<SimStatus>("/api/v1/simulation/resume", { method: "POST" }),
-  simReset: () => protectedReq<SimStatus>("/api/v1/simulation/reset", { method: "POST" }),
-  demoStart: () => protectedReq<SimStatus>("/api/v1/simulation/demo/start", { method: "POST" }),
+  simReset: () => protectedReq<ResetAccepted>("/api/v1/simulation/reset", { method: "POST" }),
+  demoStart: () => protectedReq<ResetAccepted>("/api/v1/simulation/demo/start", { method: "POST" }),
   demoStop: () => req<SimStatus>("/api/v1/simulation/demo/stop", { method: "POST" }),
+  /** Observable reset lifecycle for polling after a 202. Read-only. */
+  resetStatus: () => req<ResetStatus>("/api/v1/simulation/reset/status"),
   deteriorate: (id: string) =>
     protectedReq(`/api/v1/simulation/deteriorate/${id}`, { method: "POST" }),
 };

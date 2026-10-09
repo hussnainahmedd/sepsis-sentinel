@@ -51,18 +51,9 @@ function useBootstrap() {
       if (event.type === "simulation.reset") {
         // Server wiped and reseeded: refetch authoritative snapshots so
         // the board cannot show pre-reset patients or alerts.
-        (async () => {
-          try {
-            const [patients, alerts] = await Promise.all([
-              api.patients(), api.alerts(),
-            ]);
-            if (cancelled) return;
-            setPatients(patients);
-            setAlerts(alerts);
-          } catch {
-            /* keep last-known state; live passes will overwrite */
-          }
-        })();
+        useClinicalStore.getState().refreshAll().catch(() => {
+          /* keep last-known state; live passes will overwrite */
+        });
       }
     };
     const offEvent = clinicalSocket.onEvent(handleEvent);

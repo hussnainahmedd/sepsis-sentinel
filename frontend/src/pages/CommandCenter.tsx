@@ -9,6 +9,7 @@ import { V1Badge } from "../components/V1Status";
 import { Button, RiskBadge, StatCell, TrendIndicator } from "../components/ui";
 import { fmtAgo, fmtCalibrated, RISK_META, v1StateOf } from "../utils/format";
 import { cn } from "../utils/cn";
+import { useResetFlow } from "../hooks/useResetFlow";
 
 const UNITS = ["All Units", "ICU", "Emergency", "Medical Ward"];
 
@@ -20,6 +21,7 @@ export default function CommandCenter() {
   const [unit, setUnit] = useState("All Units");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const { resetting, runReset } = useResetFlow(setNotice);
 
   const list = useMemo(() => Object.values(patients), [patients]);
   const counts = useMemo(() => {
@@ -244,26 +246,32 @@ export default function CommandCenter() {
               60–90 seconds as the engine reacts.
             </p>
             <div className="mt-3 grid grid-cols-2 gap-2">
-              <Button variant="primary" disabled={busy}
-                onClick={() => control(() => api.demoStart(), "Event demo started.")}>
+              <Button variant="primary" disabled={busy || resetting}
+                onClick={() => runReset(() => api.demoStart(), "Event demo ready — watch P-1047.")}>
                 <Zap size={14} /> Start Demo
               </Button>
               {sim?.status === "RUNNING" ? (
-                <Button disabled={busy} onClick={() => control(() => api.simPause(), "Simulation paused.")}>
+                <Button disabled={busy || resetting} onClick={() => control(() => api.simPause(), "Simulation paused.")}>
                   <Pause size={14} /> Pause
                 </Button>
               ) : (
-                <Button disabled={busy} onClick={() => control(() => api.simResume(), "Simulation resumed.")}>
+                <Button disabled={busy || resetting} onClick={() => control(() => api.simResume(), "Simulation resumed.")}>
                   <Play size={14} /> Resume
                 </Button>
               )}
-              <Button disabled={busy} onClick={() => control(() => api.deteriorate("P-1047"), "Deterioration triggered for P-1047.")}>
+              <Button disabled={busy || resetting} onClick={() => control(() => api.deteriorate("P-1047"), "Deterioration triggered for P-1047.")}>
                 <Zap size={14} /> Deteriorate P-1047
               </Button>
-              <Button disabled={busy} onClick={() => control(() => api.simReset(), "Demo reset complete.")}>
+              <Button disabled={busy || resetting} onClick={() => runReset(() => api.simReset(), "Demo reset complete.")}>
                 <RotateCcw size={14} /> Reset Demo
               </Button>
             </div>
+            {resetting && (
+              <p className="mt-2.5 flex items-center gap-2 text-[11px] font-medium text-fog-300" aria-live="polite">
+                <span className="h-2 w-2 animate-pulse rounded-full bg-moderate" />
+                Resetting simulation — rebuilding the virtual hospital…
+              </p>
+            )}
             {notice && (
               <p
                 aria-live="polite"

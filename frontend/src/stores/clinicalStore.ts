@@ -2,6 +2,7 @@ import { create } from "zustand";
 import type {
   ClinicalAlert, Patient, SimStatus, WsEvent,
 } from "../types/contracts";
+import { api } from "../services/api";
 
 const RANK = { LOW: 3, MODERATE: 2, HIGH: 1, CRITICAL: 0 } as const;
 
@@ -33,6 +34,9 @@ interface ClinicalState {
   presentAlert: (id: number | null) => void;
   markAlertSeen: (id: number) => void;
   bumpPoll: () => void;
+  /** Authoritative refetch of patients, alerts and sim status — used
+   *  after a reset completes (and on the simulation.reset WS event). */
+  refreshAll: () => Promise<void>;
 }
 
 export const useClinicalStore = create<ClinicalState>((set) => ({
@@ -131,4 +135,17 @@ export const useClinicalStore = create<ClinicalState>((set) => ({
   markAlertSeen: (id) =>
     set((s) => ({ seenAlertIds: new Set(s.seenAlertIds).add(id) })),
   bumpPoll: () => set((s) => ({ pollTick: s.pollTick + 1 })),
+
+  refreshAll: async () => {
+    const [patients, alerts, sim] = await Promise.all([
+      api.patients(),
+      api.alerts(),
+      api.simStatus(),
+    ]);
+    set({
+      patients: Object.fromEntries(patients.map((p) => [p.display_id, p])),
+      alerts,
+      sim,
+    });
+  },
 }));

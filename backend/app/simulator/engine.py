@@ -245,6 +245,14 @@ class VirtualHospital:
     # reset transaction never interleaves with background writes.
     resetting: bool = False
     pass_in_flight: bool = False
+    # Observable reset lifecycle (managed by _schedule_reset/_reset_worker
+    # in app/api/simulation.py). States: idle|running|completed|failed.
+    # Timestamps are UTC ISO strings (JSON-safe); error is sanitized —
+    # never a traceback or SQL.
+    reset_state: str = "idle"
+    reset_started_at: str | None = None
+    reset_finished_at: str | None = None
+    reset_error: str | None = None
 
     # -- seeding ------------------------------------------------------------
     def seed(self, session: Session, sim_start: datetime) -> None:

@@ -5,9 +5,12 @@ When DEMO_TOKEN is configured, /simulation/reset, /simulation/demo/start,
 requests without (or with a wrong) token, and accept the right one.
 When DEMO_TOKEN is unset (local dev), the guard stays open.
 """
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 
+from app.api import simulation as simulation_api
 from app.core import config
 from app.main import app
 
@@ -59,14 +62,36 @@ def test_escalate_accepts_bearer_token(client, monkeypatch):
     assert r.status_code == 404
 
 
+def _fast_reset(monkeypatch):
+    """Keep the auth tests fast: the background reseed is stubbed out."""
+    monkeypatch.setattr(simulation_api, "_do_reset_sync", lambda kind: None)
+
+
+def _drain_reset(client):
+    """Wait for the background reset to finish so the lock is free for
+    the next test."""
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        state = client.get("/api/v1/simulation/reset/status").json()["state"]
+        if state in ("completed", "failed"):
+            return
+        time.sleep(0.2)
+    raise AssertionError("background reset did not finish")
+
+
 def test_reset_open_when_token_unset(client, monkeypatch):
     _guard_off(monkeypatch)
+    _fast_reset(monkeypatch)
     r = client.post("/api/v1/simulation/reset", headers=HEADERS)
-    assert r.status_code == 200
+    assert r.status_code == 202
+    assert r.json() == {"accepted": True, "state": "running"}
+    _drain_reset(client)
 
 
 def test_reset_allowed_with_token(client, monkeypatch):
     _guard_on(monkeypatch)
+    _fast_reset(monkeypatch)
     r = client.post("/api/v1/simulation/reset", headers=HEADERS)
-    assert r.status_code == 200
-    assert r.json()["status"] == "RUNNING"
+    assert r.status_code == 202
+    assert r.json()["state"] == "running"
+    _drain_reset(client)

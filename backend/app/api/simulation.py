@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+import logging
+import time
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
@@ -16,6 +18,48 @@ from app.services.audit import write_audit
 from app.simulator.engine import hospital
 from app.websocket.manager import manager
 
+log = logging.getLogger("sepsis.reset")
+
+RESET_IDLE = "idle"
+RESET_RUNNING = "running"
+RESET_COMPLETED = "completed"
+RESET_FAILED = "failed"
+
+# Exclusive reset lock (single-process). Held for the whole background
+# reset so concurrent requests get 409 instead of interleaved wipes.
+_reset_lock = asyncio.Lock()
+
+
+def _utcnow_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def reset_status_payload() -> dict:
+    """Observable reset lifecycle for GET /reset/status and polling."""
+    started = hospital.reset_started_at
+    finished = hospital.reset_finished_at
+    duration: float | None = None
+    if started:
+        try:
+            end = datetime.fromisoformat(finished) if finished else datetime.now(timezone.utc)
+            # fromisoformat handles the trailing "+00:00"; a naive stamp
+            # can only come from a bug, never crash the status endpoint.
+            start = datetime.fromisoformat(started)
+            if start.tzinfo is None:
+                start = start.replace(tzinfo=timezone.utc)
+            if end.tzinfo is None:
+                end = end.replace(tzinfo=timezone.utc)
+            duration = round((end - start).total_seconds(), 1)
+        except ValueError:
+            duration = None
+    return {
+        "state": hospital.reset_state,
+        "started_at": started,
+        "finished_at": finished,
+        "duration_s": duration,
+        "error": hospital.reset_error,
+    }
+
 router = APIRouter(prefix="/api/v1/simulation", tags=["simulation"])
 
 
@@ -27,6 +71,9 @@ def sim_status_payload() -> dict:
         "sim_time": hospital.sim_now,
         "session_started_at": hospital.session_started_at,
         "patient_count": len(hospital.patients),
+        # Observable reset lifecycle: a failed reset must never look like
+        # a healthy running sim (see _reset_worker failure handling).
+        "reset_state": hospital.reset_state,
     }
 
 
@@ -117,66 +164,165 @@ async def _broadcast_reset() -> None:
     })
 
 
-async def _guarded_reset() -> None:
-    """Wipe + reseed while the background clinical loop is held off.
+def _do_reset_sync(kind: str) -> None:
+    """Blocking half of a reset: wipe + reseed + 6h backfill.
 
-    The loop skips new passes while `resetting` is set; we additionally
-    wait (bounded) for an already in-flight pass so the reset transaction
-    never interleaves with background writes.
+    Plain SYNC function — runs in a worker thread via asyncio.to_thread,
+    NEVER the event loop, so health checks, other API requests and the
+    WebSocket stay alive during the multi-minute reseed on small
+    instances. Uses its own session; the clinical loop cannot interleave
+    (resetting=True and the in-flight pass was waited out before this
+    starts). Must stay sync: asyncio.to_thread does not await coroutines.
     """
-    hospital.resetting = True
+    session = SessionLocal()
     try:
-        for _ in range(100):  # up to ~5s for an in-flight pass
-            if not hospital.pass_in_flight:
-                break
-            await asyncio.sleep(0.05)
-        session = SessionLocal()
-        try:
-            _reset_database(session)
-            bootstrap(session)
-        finally:
-            session.close()
+        log.info("reset %s: wiping database", kind)
+        _reset_database(session)
+        log.info("reset %s: wipe complete; reseeding", kind)
+        bootstrap(session)
+        log.info("reset %s: reseed complete", kind)
     finally:
+        session.close()
+
+
+async def _reset_worker(kind: str, audit_event: str | None,
+                        audit_metadata: dict | None) -> None:
+    """Background reset: wait out the clinical loop, reseed, report.
+
+    Holds _reset_lock for its whole lifetime (released in `finally`, even
+    on cancellation/shutdown). On failure the loop stays paused
+    (resetting=True) so a partially rebuilt DB is never presented as a
+    healthy running sim; a fresh reset recovers cleanly because the wipe
+    is idempotent. Restart recovery: if the process dies mid-reset, the
+    lifespan reseeds from scratch on an empty DB or rehydrates otherwise
+    (see docs/RESET_BEHAVIOR.md).
+    """
+    t_start = time.monotonic()
+    phase = "wait-for-clinical-pass"
+    try:
+        # Wait for an in-flight clinical pass to ACTUALLY finish — no
+        # arbitrary timeout. The pass runs in a worker thread, so the
+        # event loop stays free and this wait always terminates; deleting
+        # rows while a pass writes would corrupt the reseed.
+        waited = 0.0
+        while hospital.pass_in_flight:
+            if waited == 0:
+                log.info("reset %s: waiting for in-flight clinical pass", kind)
+            await asyncio.sleep(0.05)
+            waited += 0.05
+            if waited >= 10 and round(waited) == waited:
+                log.warning("reset %s: still waiting for clinical pass "
+                            "(%.0fs)", kind, waited)
+        if waited > 0:
+            log.info("reset %s: clinical pass clear after %.1fs", kind, waited)
+        phase = "wipe+reseed"
+        await asyncio.to_thread(_do_reset_sync, kind)
+        if audit_event:
+            phase = "audit"
+            session = SessionLocal()
+            try:
+                write_audit(session, audit_event, hospital.sim_now,
+                            metadata=audit_metadata or {})
+                session.commit()
+            finally:
+                session.close()
         hospital.resetting = False
+        hospital.reset_state = RESET_COMPLETED
+        hospital.reset_finished_at = _utcnow_iso()
+        hospital.reset_error = None
+        log.info("reset %s: completed in %.1fs",
+                 kind, time.monotonic() - t_start)
+        await _broadcast_status()
+        await _broadcast_reset()
+    except Exception:
+        hospital.reset_state = RESET_FAILED
+        hospital.reset_finished_at = _utcnow_iso()
+        # Sanitized: phase only, never the traceback/SQL (those stay in
+        # the server log below).
+        hospital.reset_error = (
+            f"Reset failed during {phase}. Check the server logs for details."
+        )
+        log.exception("reset %s: FAILED during %s after %.1fs",
+                      kind, phase, time.monotonic() - t_start)
+    finally:
+        if _reset_lock.locked():
+            _reset_lock.release()
 
 
-@router.post("/reset", dependencies=[Depends(require_demo_token)])
+async def _schedule_reset(kind: str, audit_event: str | None,
+                          audit_metadata: dict | None) -> dict:
+    """Schedule an exclusive background reset. Returns the 202 payload.
+
+    Raises 409 if a reset is already running. The check-then-acquire is
+    atomic: no await point sits between them in the single-threaded
+    event loop, so two concurrent requests cannot both acquire.
+    """
+    if _reset_lock.locked() or hospital.reset_state == RESET_RUNNING:
+        raise HTTPException(status_code=409,
+                            detail="A reset is already in progress")
+    await _reset_lock.acquire()
+    try:
+        hospital.reset_state = RESET_RUNNING
+        hospital.reset_started_at = _utcnow_iso()
+        hospital.reset_finished_at = None
+        hospital.reset_error = None
+        # Pause new clinical passes BEFORE the worker starts. No await
+        # between here and create_task, so the loop cannot interleave.
+        hospital.resetting = True
+        log.info("reset %s: scheduled", kind)
+        asyncio.create_task(_reset_worker(kind, audit_event, audit_metadata))
+    except Exception:
+        hospital.reset_state = RESET_IDLE
+        hospital.resetting = False
+        if _reset_lock.locked():
+            _reset_lock.release()
+        raise
+    return {"accepted": True, "state": RESET_RUNNING}
+
+
+@router.post("/reset", dependencies=[Depends(require_demo_token)], status_code=202)
 @limiter.limit("20/minute")
 async def reset(request: Request):
-    """Full deterministic reset: wipe, reseed, regenerate history."""
+    """Full deterministic reset: wipe, reseed, regenerate history.
+
+    Returns 202 immediately; the reset runs in the background. Poll
+    GET /api/v1/simulation/reset/status until completed/failed.
+    Concurrent requests get 409 while a reset is running.
+    """
     was_mode = hospital.mode
     speed = hospital.minutes_per_tick
-    # Configure before the guarded section so bootstrap() records the
-    # intended mode. All synchronous — no await point, so the loop cannot
-    # interleave before _guarded_reset() raises the resetting flag.
+    # Configure before scheduling so the worker records the intended mode.
+    # All synchronous — no await point, so the loop cannot interleave
+    # before _schedule_reset() raises the resetting flag.
     hospital.mode = was_mode
     hospital.status = "RUNNING"
     hospital.minutes_per_tick = speed
-    await _guarded_reset()
-    await _broadcast_status()
-    await _broadcast_reset()
-    return sim_status_payload()
+    return await _schedule_reset("reset", None, None)
 
 
-@router.post("/demo/start", dependencies=[Depends(require_demo_token)])
+@router.get("/reset/status")
+def get_reset_status():
+    """Observable reset lifecycle: idle|running|completed|failed, with
+    UTC timestamps, duration and a sanitized error."""
+    return reset_status_payload()
+
+
+@router.post("/demo/start", dependencies=[Depends(require_demo_token)], status_code=202)
 @limiter.limit("20/minute")
 async def demo_start(request: Request):
     """EVENT DEMO MODE: fresh reset, 240x clinical time, showcase patient
-    armed. The full deterioration arc plays in ~60–90 real seconds."""
+    armed. The full deterioration arc plays in ~60–90 real seconds.
+
+    Returns 202 immediately; the reset runs in the background. Poll
+    GET /api/v1/simulation/reset/status until completed/failed.
+    Concurrent requests get 409 while a reset is running.
+    """
     hospital.mode = "EVENT_DEMO"
     hospital.status = "RUNNING"
     hospital.minutes_per_tick = 4.0
-    await _guarded_reset()
-    session = SessionLocal()
-    try:
-        write_audit(session, "DEMO_STARTED", hospital.sim_now,
-                    metadata={"speed": "240x", "showcase_patient": "P-1047"})
-        session.commit()
-    finally:
-        session.close()
-    await _broadcast_status()
-    await _broadcast_reset()
-    return sim_status_payload()
+    return await _schedule_reset(
+        "demo", "DEMO_STARTED",
+        {"speed": "240x", "showcase_patient": "P-1047"})
 
 
 @router.post("/demo/stop")

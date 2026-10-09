@@ -141,48 +141,98 @@ def test_reset_rolls_back_on_failure(fk_session, monkeypatch):
     assert _counts(fk_session) == before
 
 
-def test_guarded_reset_coordinates_with_loop(monkeypatch):
-    """_guarded_reset waits for an in-flight pass, wipes, reseeds, and
-    always clears the resetting flag — without touching real state."""
-    calls = []
+def _stub_hospital(**overrides):
+    """Minimal hospital double carrying the reset-coordination fields."""
 
     class StubHospital:
         resetting = False
         pass_in_flight = True
+        reset_state = "idle"
+        reset_started_at = None
+        reset_finished_at = None
+        reset_error = None
+        # Fields read by sim_status_payload() during the worker's
+        # completion broadcast.
+        status = "RUNNING"
+        mode = "STANDARD"
+        minutes_per_tick = 2.0
+        sim_now = None
+        session_started_at = None
+        patients = {}
 
     stub = StubHospital()
+    for k, v in overrides.items():
+        setattr(stub, k, v)
+    return stub
+
+
+def _run_worker(stub, monkeypatch, kind="reset", sync_fn=None):
+    """Run _reset_worker against a stub hospital with the lock pre-held
+    and resetting=True (as _schedule_reset leaves them). Returns the stub."""
+    monkeypatch.setattr(simulation_api, "hospital", stub)
+    if sync_fn is not None:
+        monkeypatch.setattr(simulation_api, "_do_reset_sync", sync_fn)
+    lock = simulation_api._reset_lock
+    assert not lock.locked()
+    stub.resetting = True  # scheduler raises this before spawning the worker
+
+    async def main():
+        await lock.acquire()
+        await simulation_api._reset_worker(kind, None, None)
+
+    asyncio.run(main())
+    assert not lock.locked()
+    return stub
+
+
+def test_reset_worker_waits_for_in_flight_pass(monkeypatch):
+    """_reset_worker waits (no arbitrary timeout) for an in-flight pass,
+    then wipes, reseeds, marks completed and clears the resetting flag."""
+    calls = []
+    stub = _stub_hospital()
+    stub.resetting = True  # scheduler raises this before spawning the worker
     monkeypatch.setattr(simulation_api, "hospital", stub)
     monkeypatch.setattr(
-        simulation_api, "_reset_database",
-        lambda session: calls.append("wipe"))
-    monkeypatch.setattr(
-        simulation_api, "bootstrap", lambda session: calls.append("seed"))
+        simulation_api, "_do_reset_sync",
+        lambda kind: calls.append("wipe+seed"))
+    lock = simulation_api._reset_lock
 
     async def clear_flag():
         await asyncio.sleep(0.05)
         stub.pass_in_flight = False
 
     async def main():
-        await asyncio.gather(simulation_api._guarded_reset(), clear_flag())
+        # Lock pre-held, as _schedule_reset leaves it for the worker.
+        await lock.acquire()
+        await asyncio.gather(
+            simulation_api._reset_worker("reset", None, None),
+            clear_flag(),
+        )
 
     asyncio.run(main())
-    assert calls == ["wipe", "seed"]
+    assert not lock.locked()
+    assert calls == ["wipe+seed"]
     assert stub.resetting is False
     assert stub.pass_in_flight is False
+    assert stub.reset_state == "completed"
+    assert stub.reset_error is None
+    assert stub.reset_finished_at is not None
 
 
-def test_guarded_reset_clears_flag_on_wipe_failure(monkeypatch):
-    class StubHospital:
-        resetting = False
-        pass_in_flight = False
+def test_reset_worker_failure_is_observable_and_safe(monkeypatch):
+    """A failed reset is observable (state=failed, sanitized error) and
+    never silently healthy: the loop stays paused so partial data is not
+    presented as a running sim. The lock is released for a retry."""
+    stub = _stub_hospital(pass_in_flight=False)
 
-    stub = StubHospital()
-    monkeypatch.setattr(simulation_api, "hospital", stub)
+    def boom(kind):
+        raise RuntimeError("simulated wipe explosion")
 
-    def boom(session):
-        raise RuntimeError("wipe failed")
-
-    monkeypatch.setattr(simulation_api, "_reset_database", boom)
-    with pytest.raises(RuntimeError):
-        asyncio.run(simulation_api._guarded_reset())
-    assert stub.resetting is False
+    _run_worker(stub, monkeypatch, sync_fn=boom)
+    assert stub.reset_state == "failed"
+    assert stub.resetting is True  # loop stays paused, not silently healthy
+    assert stub.reset_finished_at is not None
+    assert stub.reset_error is not None
+    assert "wipe+reseed" in stub.reset_error
+    assert "simulated wipe explosion" not in stub.reset_error
+    assert "Traceback" not in stub.reset_error
