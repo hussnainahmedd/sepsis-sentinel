@@ -35,6 +35,13 @@ export class DemoRequestFailedError extends Error {
     this.name = "DemoRequestFailedError";
   }
 }
+/** Backend returned 5xx: reachable, but the operation failed server-side. */
+export class DemoServerError extends Error {
+  constructor() {
+    super("Backend failed to complete the action.");
+    this.name = "DemoServerError";
+  }
+}
 
 /** Centralized protected-request mechanism for demo-control endpoints.
  *  Reads the token from sessionStorage and sends it as X-Demo-Token.
@@ -55,6 +62,7 @@ async function protectedReq<T>(path: string, init: RequestInit = {}): Promise<T>
     throw new DemoRequestFailedError();
   }
   if (res.status === 401 || res.status === 403) throw new DemoAccessDeniedError();
+  if (res.status >= 500) throw new DemoServerError();
   if (!res.ok) throw new DemoRequestFailedError();
   return res.json() as Promise<T>;
 }
@@ -66,6 +74,8 @@ export function demoErrorMessage(err: unknown): string {
     return "Demo access token required. Enter it in System → Demo Access to use demo controls.";
   if (err instanceof DemoAccessDeniedError)
     return "Demo access token was rejected. Check the token in System → Demo Access.";
+  if (err instanceof DemoServerError)
+    return "The backend failed to complete the action. Check the server logs and try again.";
   return "Demo action failed. Check the backend connection and try again.";
 }
 

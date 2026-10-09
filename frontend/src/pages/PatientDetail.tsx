@@ -27,6 +27,15 @@ const VITAL_DEFS = [
   { type: "temperature", label: "Temperature", unit: "°C", digits: 1 },
 ] as const;
 
+/** Charted vital types get live WebSocket points merged in (see below). */
+const LIVE_VITAL_TYPES = VITAL_DEFS.map((d) => d.type);
+const LIVE_VITAL_UNITS: Record<string, string> = Object.fromEntries(
+  VITAL_DEFS.map((d) => [d.type, d.unit]),
+);
+/** Bound for merged live points per vital type — mirrors the server's
+ *  stride cap so an all-day open tab cannot grow the chart arrays. */
+const MAX_LIVE_POINTS_PER_VITAL = 900;
+
 export default function PatientDetail() {
   const { id } = useParams<{ id: string }>();
   const patient = useClinicalStore((s) => (id ? s.patients[id] : undefined));
@@ -70,6 +79,60 @@ export default function PatientDetail() {
     }
     return map;
   }, [observations]);
+
+  // Live chart merge: fold each WebSocket patient.updated into the local
+  // chart arrays so trends track the header vitals tick-for-tick. The
+  // values are byte-identical to the persisted observations (the server
+  // broadcasts the same payload it just wrote); per-vital quality
+  // reconciles on the next HTTP refetch. Merge is idempotent on
+  // (timestamp, measurement_type), so refetches never duplicate points.
+  useEffect(() => {
+    const v = patient?.vitals;
+    const at = v?.measured_at ?? patient?.last_update;
+    if (!id || !v || !at || !patient) return;
+    setObservations((prev) => {
+      let next = prev;
+      let changed = false;
+      for (const t of LIVE_VITAL_TYPES) {
+        const val = v[t];
+        if (typeof val !== "number") continue;
+        if (next.some((o) => o.measurement_type === t && o.timestamp === at)) continue;
+        next = [
+          ...next,
+          {
+            timestamp: at, measurement_type: t, value: val,
+            unit: LIVE_VITAL_UNITS[t], source: "VIRTUAL_MONITOR",
+            quality: "VALID",
+          },
+        ];
+        changed = true;
+      }
+      if (!changed) return prev;
+      // Bound growth: keep the newest N per vital type; labs and other
+      // types are sparse and pass through untouched.
+      const seen = new Map<string, number>();
+      const kept: Observation[] = [];
+      for (let i = next.length - 1; i >= 0; i--) {
+        const o = next[i];
+        if ((LIVE_VITAL_TYPES as readonly string[]).includes(o.measurement_type)) {
+          const c = seen.get(o.measurement_type) ?? 0;
+          if (c >= MAX_LIVE_POINTS_PER_VITAL) continue;
+          seen.set(o.measurement_type, c + 1);
+        }
+        kept.push(o);
+      }
+      return kept.reverse();
+    });
+    const risk = patient.risk;
+    const level = patient.risk_level;
+    setRiskHistory((prev) => {
+      if (prev.some((p) => p.timestamp === at)) return prev;
+      const merged = [...prev, { timestamp: at, risk_probability: risk, risk_level: level }];
+      return merged.length > MAX_LIVE_POINTS_PER_VITAL
+        ? merged.slice(-MAX_LIVE_POINTS_PER_VITAL)
+        : merged;
+    });
+  }, [id, patient?.last_update]);
 
   if (!id) return null;
 

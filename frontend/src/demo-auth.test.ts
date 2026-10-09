@@ -3,6 +3,7 @@ import {
   api,
   DemoAccessDeniedError,
   DemoRequestFailedError,
+  DemoServerError,
   DemoTokenRequiredError,
   demoErrorMessage,
 } from "./services/api";
@@ -134,6 +135,15 @@ describe("protected demo-control requests", () => {
     const msg = demoErrorMessage(new DemoRequestFailedError());
     expect(msg).toContain("failed");
     expect(msg).not.toContain("network down");
+  });
+
+  it("G2. backend 5xx is distinguished from network failure", async () => {
+    setDemoToken("tok");
+    vi.stubGlobal("fetch", mockFetch(500, { detail: "Internal server error" }));
+    await expect(api.demoStart()).rejects.toBeInstanceOf(DemoServerError);
+    const msg = demoErrorMessage(new DemoServerError());
+    expect(msg).toContain("backend");
+    expect(msg).not.toContain("Internal server error");
   });
 
   it("H. successful protected action resolves with the payload", async () => {

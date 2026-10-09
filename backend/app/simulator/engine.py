@@ -238,6 +238,13 @@ class VirtualHospital:
     # Turnover bookkeeping (not persisted; rebuilt by seed/rehydrate).
     _free_beds: dict[str, datetime] = field(default_factory=dict)  # bed -> ready_at
     _next_display_seq: int = 1292
+    # Reset coordination with the background clinical loop (see
+    # app/api/simulation.py reset/demo_start and app/main.py _engine_loop).
+    # `resetting` makes the loop skip new passes during a wipe+reseed;
+    # `pass_in_flight` lets reset wait for an already-running pass so a
+    # reset transaction never interleaves with background writes.
+    resetting: bool = False
+    pass_in_flight: bool = False
 
     # -- seeding ------------------------------------------------------------
     def seed(self, session: Session, sim_start: datetime) -> None:

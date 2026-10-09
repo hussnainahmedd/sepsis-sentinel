@@ -62,7 +62,12 @@ def get_observations(
     rows = q.order_by(Observation.timestamp).all()
     if len(rows) > 900:  # stride-sample: charts stay light
         stride = -(-len(rows) // 900)
-        rows = rows[::stride]
+        sampled = rows[::stride]
+        # Never drop the newest point: the chart endpoint must agree with
+        # the header vitals, which read this same latest observation.
+        if sampled[-1] is not rows[-1]:
+            sampled.append(rows[-1])
+        rows = sampled
     return [
         {"timestamp": r.timestamp, "measurement_type": r.measurement_type,
          "value": r.value, "unit": r.unit, "source": r.source,
@@ -96,7 +101,12 @@ def get_risk_history(
     )
     if len(rows) > 720:
         stride = -(-len(rows) // 720)
-        rows = rows[::stride]
+        sampled = rows[::stride]
+        # Never drop the newest point: the trajectory endpoint must agree
+        # with the header risk, which reads this same latest prediction.
+        if sampled[-1] is not rows[-1]:
+            sampled.append(rows[-1])
+        rows = sampled
     return [
         {"timestamp": r.timestamp, "risk_probability": r.risk_probability,
          "risk_level": r.risk_level}

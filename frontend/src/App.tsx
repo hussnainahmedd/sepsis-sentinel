@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { api } from "./services/api";
 import { clinicalSocket } from "./services/socket";
+import type { WsEvent } from "./types/contracts";
 import { useClinicalStore } from "./stores/clinicalStore";
 import { Sidebar, MobileNav } from "./layout/Sidebar";
 import { Topbar } from "./layout/Topbar";
@@ -45,7 +46,26 @@ function useBootstrap() {
     })();
 
     clinicalSocket.connect();
-    const offEvent = clinicalSocket.onEvent(applyEvent);
+    const handleEvent = (event: WsEvent) => {
+      applyEvent(event);
+      if (event.type === "simulation.reset") {
+        // Server wiped and reseeded: refetch authoritative snapshots so
+        // the board cannot show pre-reset patients or alerts.
+        (async () => {
+          try {
+            const [patients, alerts] = await Promise.all([
+              api.patients(), api.alerts(),
+            ]);
+            if (cancelled) return;
+            setPatients(patients);
+            setAlerts(alerts);
+          } catch {
+            /* keep last-known state; live passes will overwrite */
+          }
+        })();
+      }
+    };
+    const offEvent = clinicalSocket.onEvent(handleEvent);
     const offStatus = clinicalSocket.onStatus(setConnected);
     return () => {
       cancelled = true;

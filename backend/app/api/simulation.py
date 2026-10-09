@@ -1,6 +1,7 @@
 """Simulation control endpoints — including Event Demo Mode."""
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -37,13 +38,20 @@ async def _broadcast_status() -> None:
 
 
 def _reset_database(session: Session) -> None:
-    # Dependency order: all patient-dependent rows before patients.
-    # V1HourlyPrediction must be cleared here — otherwise the FK to
-    # patients.id blocks the patient wipe once V1 rows exist.
-    for model in (RiskPrediction, Alert, V1HourlyPrediction, Observation,
-                  AuditLog, SimulationSession, Patient):
-        session.query(model).delete()
-    session.commit()
+    # Deletion order follows the FK dependency graph (children first):
+    #   audit_logs -> alerts.id, patients.id
+    #   risk_predictions, v1_hourly_predictions, observations, alerts -> patients.id
+    # Deleting alerts before audit_logs violates audit_logs_alert_id_fkey
+    # (the production 500 on /demo/start). Single transaction: any failure
+    # rolls the whole wipe back, never a partial delete.
+    try:
+        for model in (AuditLog, RiskPrediction, V1HourlyPrediction,
+                      Observation, Alert, SimulationSession, Patient):
+            session.query(model).delete()
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
 
 
 def bootstrap(session: Session) -> None:
@@ -100,22 +108,53 @@ async def resume(session: Session = Depends(get_session)):
     return sim_status_payload()
 
 
+async def _broadcast_reset() -> None:
+    """Tell WebSocket clients the database was wiped and reseeded so they
+    refetch authoritative snapshots instead of showing pre-reset state."""
+    await manager.broadcast({
+        "type": "simulation.reset", "timestamp": hospital.sim_now,
+        "patient_id": None, "payload": sim_status_payload(),
+    })
+
+
+async def _guarded_reset() -> None:
+    """Wipe + reseed while the background clinical loop is held off.
+
+    The loop skips new passes while `resetting` is set; we additionally
+    wait (bounded) for an already in-flight pass so the reset transaction
+    never interleaves with background writes.
+    """
+    hospital.resetting = True
+    try:
+        for _ in range(100):  # up to ~5s for an in-flight pass
+            if not hospital.pass_in_flight:
+                break
+            await asyncio.sleep(0.05)
+        session = SessionLocal()
+        try:
+            _reset_database(session)
+            bootstrap(session)
+        finally:
+            session.close()
+    finally:
+        hospital.resetting = False
+
+
 @router.post("/reset", dependencies=[Depends(require_demo_token)])
 @limiter.limit("20/minute")
 async def reset(request: Request):
     """Full deterministic reset: wipe, reseed, regenerate history."""
     was_mode = hospital.mode
     speed = hospital.minutes_per_tick
-    session = SessionLocal()
-    try:
-        _reset_database(session)
-        hospital.mode = was_mode
-        hospital.status = "RUNNING"
-        hospital.minutes_per_tick = speed
-        bootstrap(session)
-    finally:
-        session.close()
+    # Configure before the guarded section so bootstrap() records the
+    # intended mode. All synchronous — no await point, so the loop cannot
+    # interleave before _guarded_reset() raises the resetting flag.
+    hospital.mode = was_mode
+    hospital.status = "RUNNING"
+    hospital.minutes_per_tick = speed
+    await _guarded_reset()
     await _broadcast_status()
+    await _broadcast_reset()
     return sim_status_payload()
 
 
@@ -124,19 +163,19 @@ async def reset(request: Request):
 async def demo_start(request: Request):
     """EVENT DEMO MODE: fresh reset, 240x clinical time, showcase patient
     armed. The full deterioration arc plays in ~60–90 real seconds."""
+    hospital.mode = "EVENT_DEMO"
+    hospital.status = "RUNNING"
+    hospital.minutes_per_tick = 4.0
+    await _guarded_reset()
     session = SessionLocal()
     try:
-        _reset_database(session)
-        hospital.mode = "EVENT_DEMO"
-        hospital.status = "RUNNING"
-        hospital.minutes_per_tick = 4.0
-        bootstrap(session)
         write_audit(session, "DEMO_STARTED", hospital.sim_now,
                     metadata={"speed": "240x", "showcase_patient": "P-1047"})
         session.commit()
     finally:
         session.close()
     await _broadcast_status()
+    await _broadcast_reset()
     return sim_status_payload()
 
 

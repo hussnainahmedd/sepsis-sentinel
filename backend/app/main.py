@@ -8,11 +8,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
+import traceback
 from contextlib import asynccontextmanager
 from datetime import datetime
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
@@ -63,8 +66,13 @@ async def _engine_loop() -> None:
     while True:
         started = time.monotonic()
         try:
-            if hospital.status == "RUNNING" and hospital.patients:
-                events = await asyncio.to_thread(_run_one_pass)
+            if (hospital.status == "RUNNING" and hospital.patients
+                    and not hospital.resetting):
+                hospital.pass_in_flight = True
+                try:
+                    events = await asyncio.to_thread(_run_one_pass)
+                finally:
+                    hospital.pass_in_flight = False
                 for event in events:
                     await manager.broadcast(event)
         except asyncio.CancelledError:
@@ -134,6 +142,23 @@ app.add_middleware(
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(SlowAPIMiddleware)
+
+
+@app.exception_handler(Exception)
+async def _unhandled_exception_handler(request: Request, exc: Exception):
+    """Last-resort guard for unhandled backend failures.
+
+    Returns a sanitized JSON 500 through the normal exception-handling
+    path (inside CORSMiddleware), so browsers get a proper CORS-enabled
+    JSON error instead of a CORS-looking network failure, and no
+    traceback, SQL, or credential ever reaches the client. The full
+    traceback is logged server-side.
+    """
+    logging.getLogger("sepsis.api").error(
+        "unhandled exception on %s %s\n%s",
+        request.method, request.url.path, traceback.format_exc())
+    return JSONResponse(status_code=500,
+                        content={"detail": "Internal server error"})
 
 app.include_router(patients_api.router)
 app.include_router(alerts_api.router)

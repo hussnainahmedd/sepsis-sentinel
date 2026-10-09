@@ -115,7 +115,8 @@ export const useClinicalStore = create<ClinicalState>((set) => ({
           }
           return next;
         }
-        case "simulation.status": {
+        case "simulation.status":
+        case "simulation.reset": {
           return { sim: event.payload as unknown as SimStatus };
         }
         default:
