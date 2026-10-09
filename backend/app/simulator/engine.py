@@ -676,7 +676,7 @@ class VirtualHospital:
                                 transitions)
             del self._free_beds[bed]
 
-        rows: list[Observation] = []
+        rows: list[dict] = []
         updates: list[dict] = []
 
         for sim in self.patients.values():
@@ -699,19 +699,23 @@ class VirtualHospital:
                     quality, stored = "MISSING", None
                 qualities.append(quality)
                 vitals_payload[vital] = None if quality == "MISSING" else stored
-                rows.append(Observation(
-                    patient_id=sim.db_id, timestamp=now, measurement_type=vital,
-                    value=stored, unit=UNITS[vital], source="VIRTUAL_MONITOR",
-                    quality=quality))
+                # Dicts for bulk insert (see _bulk_insert_observations):
+                # identical values to the previous per-row ORM inserts.
+                rows.append({
+                    "patient_id": sim.db_id, "timestamp": now,
+                    "measurement_type": vital, "value": stored,
+                    "unit": UNITS[vital], "source": "VIRTUAL_MONITOR",
+                    "quality": quality})
             sbp, dbp = sim.cur["systolic_bp"], sim.cur["diastolic_bp"]
             map_value = None if set_missing else round((sbp + 2 * dbp) / 3, 1)
             vitals_payload["mean_arterial_pressure"] = map_value
-            rows.append(Observation(
-                patient_id=sim.db_id, timestamp=now,
-                measurement_type="mean_arterial_pressure",
-                value=map_value,
-                unit=UNITS["mean_arterial_pressure"], source="VIRTUAL_MONITOR",
-                quality="MISSING" if set_missing else "VALID"))
+            rows.append({
+                "patient_id": sim.db_id, "timestamp": now,
+                "measurement_type": "mean_arterial_pressure",
+                "value": map_value,
+                "unit": UNITS["mean_arterial_pressure"],
+                "source": "VIRTUAL_MONITOR",
+                "quality": "MISSING" if set_missing else "VALID"})
 
             if set_missing:
                 data_quality = "MISSING"
@@ -725,8 +729,8 @@ class VirtualHospital:
                 lab_rows = self._labs(sim, now)
                 rows.extend(lab_rows)
                 labs_payload = [
-                    {"name": r.measurement_type, "value": r.value, "unit": r.unit,
-                     "measured_at": now}
+                    {"name": r["measurement_type"], "value": r["value"],
+                     "unit": r["unit"], "measured_at": now}
                     for r in lab_rows
                 ]
                 sim.next_lab_at = now + timedelta(
@@ -738,11 +742,23 @@ class VirtualHospital:
                 "labs": labs_payload, "measured_at": now,
             })
 
-        session.add_all(rows)
-        session.commit()
+        # Bulk insert: one executemany per chunk instead of one INSERT
+        # per row (~176 round-trips). Chunked at 100 rows to respect
+        # SQLite (999 vars) and PostgreSQL (65535 vars) parameter limits.
+        # The caller (run_pass) commits once per pass; a failure here
+        # rolls back the entire pass, never a partial one.
+        self._bulk_insert_observations(session, rows)
         return updates, transitions
 
-    def _labs(self, sim: PatientSim, now: datetime) -> list[Observation]:
+    @staticmethod
+    def _bulk_insert_observations(session, rows: list[dict]) -> None:
+        """Insert observation dicts in chunks. Values are identical to the
+        previous per-row ORM inserts; only the round-trip count changes."""
+        CHUNK = 100
+        for i in range(0, len(rows), CHUNK):
+            session.bulk_insert_mappings(Observation, rows[i:i + CHUNK])
+
+    def _labs(self, sim: PatientSim, now: datetime) -> list[dict]:
         m = sim.last_progress
         vals = {
             "wbc": 7.0 + 9.0 * m + sim.rng.gauss(0, 0.4),
@@ -750,10 +766,11 @@ class VirtualHospital:
             "creatinine": 0.9 + 0.7 * m + sim.rng.gauss(0, 0.05),
             "platelets": 245 - 115 * m + sim.rng.gauss(0, 7),
         }
-        return [Observation(patient_id=sim.db_id, timestamp=now,
-                            measurement_type=k, value=round(max(0.1, v), 2),
-                            unit=UNITS[k], source="VIRTUAL_LIS", quality="VALID")
-                for k, v in vals.items()]
+        return [{
+            "patient_id": sim.db_id, "timestamp": now,
+            "measurement_type": k, "value": round(max(0.1, v), 2),
+            "unit": UNITS[k], "source": "VIRTUAL_LIS", "quality": "VALID"}
+            for k, v in vals.items()]
 
     # -- controls -------------------------------------------------------------
     def deteriorate(self, display_id: str) -> bool:

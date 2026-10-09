@@ -127,7 +127,8 @@ def run_pass(session: Session, hospital: VirtualHospital,
             "patient_id": patient.display_id, "payload": payload,
         })
 
-        for alert_event in evaluate_alerts(session, patient, evaluation, now):
+        for alert_event in evaluate_alerts(session, patient, evaluation, now,
+                                             risk_30m_ago_value=risk_prev):
             alert = alert_event["alert"]
             events.append({
                 "type": alert_event["type"], "timestamp": now,

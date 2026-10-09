@@ -7,6 +7,7 @@ event prototype are SIMULATED routes — no real clinician is contacted.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -79,9 +80,19 @@ def _create_alert(session: Session, patient: Patient, now: datetime,
     return alert
 
 
+_UNSET: Any = object()  # sentinel: distinguishes "not passed" from None
+
+
 def evaluate_alerts(session: Session, patient: Patient, evaluation: dict,
-                    now: datetime) -> list[dict]:
-    """Apply alert rules after a fresh prediction. Returns WS-ready events."""
+                    now: datetime,
+                    risk_30m_ago_value: float | None | Any = _UNSET) -> list[dict]:
+    """Apply alert rules after a fresh prediction. Returns WS-ready events.
+
+    `risk_30m_ago_value`: optional pre-computed risk_30m_ago result. The
+    caller (run_pass) already queries this for trend calculation with
+    identical (patient, now) and no intervening risk-history writes, so
+    passing it avoids a duplicate query. _UNSET = query as before.
+    """
     rules = settings.alert_rules
     thresholds = settings.risk_thresholds
     risk: float = evaluation["risk"]
@@ -100,7 +111,11 @@ def evaluate_alerts(session: Session, patient: Patient, evaluation: dict,
     prev_risk_val = prev.risk_probability if prev else risk
 
     from app.services.risk_service import risk_30m_ago
-    risk_30m = risk_30m_ago(session, patient.id, now)
+    # Reuse the caller's value when provided (identical patient/now, no
+    # risk-history writes between the two call sites in run_pass).
+    # _UNSET (not None) means "not provided" — None is a valid cached result.
+    risk_30m = (risk_30m_ago_value if risk_30m_ago_value is not _UNSET
+                else risk_30m_ago(session, patient.id, now))
 
     trigger_reason: str | None = None
     if RANK[level] >= RANK["HIGH"] and RANK[level] > RANK[prev_level]:
