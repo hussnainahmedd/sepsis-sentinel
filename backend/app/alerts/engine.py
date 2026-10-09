@@ -85,13 +85,17 @@ _UNSET: Any = object()  # sentinel: distinguishes "not passed" from None
 
 def evaluate_alerts(session: Session, patient: Patient, evaluation: dict,
                     now: datetime,
-                    risk_30m_ago_value: float | None | Any = _UNSET) -> list[dict]:
+                    risk_30m_ago_value: float | None | Any = _UNSET,
+                    buffer: Any | None = None) -> list[dict]:
     """Apply alert rules after a fresh prediction. Returns WS-ready events.
 
     `risk_30m_ago_value`: optional pre-computed risk_30m_ago result. The
     caller (run_pass) already queries this for trend calculation with
     identical (patient, now) and no intervening risk-history writes, so
     passing it avoids a duplicate query. _UNSET = query as before.
+
+    `buffer`: optional BackfillBuffer. When provided, the previous-prediction
+    and auto-resolve window queries are served from memory. None = query DB.
     """
     rules = settings.alert_rules
     thresholds = settings.risk_thresholds
@@ -100,13 +104,28 @@ def evaluate_alerts(session: Session, patient: Patient, evaluation: dict,
     events: list[dict] = []
 
     # Previous prediction (the one before the just-persisted current one).
-    prev = (
-        session.query(RiskPrediction)
-        .filter(RiskPrediction.patient_id == patient.id,
-                RiskPrediction.timestamp < now)
-        .order_by(RiskPrediction.timestamp.desc())
-        .first()
-    )
+    # Step 1: Use buffer if available (matches SQL exactly).
+    if buffer is not None:
+        prev_data = buffer.get_prev_prediction(patient.id, now)
+        if prev_data is not None:
+            prev_risk_val, prev_level = prev_data
+            # Create a lightweight stand-in for the ORM object.
+            # Only risk_level and risk_probability are accessed below.
+            class _Prev:
+                pass
+            prev = _Prev()
+            prev.risk_level = prev_level
+            prev.risk_probability = prev_risk_val
+        else:
+            prev = None
+    else:
+        prev = (
+            session.query(RiskPrediction)
+            .filter(RiskPrediction.patient_id == patient.id,
+                    RiskPrediction.timestamp < now)
+            .order_by(RiskPrediction.timestamp.desc())
+            .first()
+        )
     prev_level = prev.risk_level if prev else "LOW"
     prev_risk_val = prev.risk_probability if prev else risk
 
@@ -159,12 +178,26 @@ def evaluate_alerts(session: Session, patient: Patient, evaluation: dict,
     # Auto-resolution: sustained low risk closes the loop.
     if risk < rules.auto_resolve_below:
         window_start = now - timedelta(minutes=rules.auto_resolve_minutes)
-        recent = (
-            session.query(RiskPrediction)
-            .filter(RiskPrediction.patient_id == patient.id,
-                    RiskPrediction.timestamp >= window_start)
-            .all()
-        )
+        # Step 1: Use buffer if available (matches SQL exactly).
+        if buffer is not None:
+            recent_data = buffer.get_risk_window(patient.id, window_start)
+            # Convert to stand-ins with timestamp and risk_probability.
+            # The logic below uses min(p.timestamp) and p.risk_probability.
+            class _RiskPoint:
+                pass
+            recent = []
+            for ts, prob, _ in recent_data:
+                rp = _RiskPoint()
+                rp.timestamp = ts
+                rp.risk_probability = prob
+                recent.append(rp)
+        else:
+            recent = (
+                session.query(RiskPrediction)
+                .filter(RiskPrediction.patient_id == patient.id,
+                        RiskPrediction.timestamp >= window_start)
+                .all()
+            )
         spans = (recent and min(p.timestamp for p in recent) <= window_start
                  and all(p.risk_probability < rules.auto_resolve_below
                          for p in recent))

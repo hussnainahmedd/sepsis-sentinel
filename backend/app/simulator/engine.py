@@ -649,12 +649,17 @@ class VirtualHospital:
                             "db_id": row.id, "bed": bed})
 
     # -- observation generation --------------------------------------------
-    def produce(self, session: Session, minutes: float) -> tuple[list[dict], list[dict]]:
+    def produce(self, session: Session, minutes: float,
+                buffer=None) -> tuple[list[dict], list[dict]]:
         """Advance the clock, run turnover, generate observations.
 
         Returns (updates, transitions): per-patient live updates for the
         WebSocket stream, plus turnover transitions
         (discharged/admitted/alert_resolved) for run_pass to broadcast.
+
+        `buffer`: optional BackfillBuffer. When provided, generated
+        observations are also appended to the buffer's pending state.
+        None = live simulation (no buffering).
         """
         assert self.sim_now is not None
         self.sim_now += timedelta(minutes=minutes)
@@ -670,6 +675,11 @@ class VirtualHospital:
                 break
             if self._discharge_due(session, sim, now):
                 self._discharge_patient(session, sim, now, transitions)
+                # Step 3: Clean up buffer for discharged patient.
+                # The DB row is retained (history preserved), but the patient
+                # will no longer be scored, so free the memory.
+                if buffer is not None:
+                    buffer.remove_patient(sim.db_id)
                 discharged += 1
         for bed in [b for b, ready in self._free_beds.items() if now >= ready]:
             self._admit_patient(session, now, bed, _unit_for_bed(bed),
@@ -748,6 +758,9 @@ class VirtualHospital:
         # The caller (run_pass) commits once per pass; a failure here
         # rolls back the entire pass, never a partial one.
         self._bulk_insert_observations(session, rows)
+        # Feed the backfill buffer (goes to pending; merged on commit).
+        if buffer is not None:
+            buffer.add_observations(rows)
         return updates, transitions
 
     @staticmethod

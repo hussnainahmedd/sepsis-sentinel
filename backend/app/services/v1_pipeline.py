@@ -207,6 +207,7 @@ def score_due_hours(
     patient: Patient,
     sim_now: datetime,
     predictor=None,
+    buffer=None,
 ) -> list[dict]:
     """Score completed clinical hours lacking a V1 prediction, oldest first.
 
@@ -217,6 +218,9 @@ def score_due_hours(
     Idempotent: pre-checks plus the UNIQUE(patient_id, clinical_hour,
     model_version) constraint (savepoint-guarded) make re-runs safe.
     The caller commits once per clinical pass; this function only flushes.
+
+    `buffer`: optional BackfillBuffer. When provided, the scored-hours check
+    is served from memory. None = query the database.
     """
     if settings.risk_model_mode == "demo":
         return []
@@ -226,12 +230,18 @@ def score_due_hours(
         return []  # no completed clinical hour yet
 
     current_idx = clinical_hour_index(admission, sim_now)
-    scored = {
-        r[0]
-        for r in session.query(V1HourlyPrediction.clinical_hour)
-        .filter_by(patient_id=patient.id, model_version=V1_VERSION)
-        .all()
-    }
+    # Step 4: Use buffer for scored-hours check if available.
+    # During backfill, we track all scored hours in memory; the buffer
+    # starts empty (fresh backfill) and we add each hour as we score it.
+    if buffer is not None:
+        scored = buffer.get_v1_scored_hours(patient.id)
+    else:
+        scored = {
+            r[0]
+            for r in session.query(V1HourlyPrediction.clinical_hour)
+            .filter_by(patient_id=patient.id, model_version=V1_VERSION)
+            .all()
+        }
     due = [h for h in range(0, current_idx) if h not in scored]
     if not due:
         return []
@@ -290,6 +300,24 @@ def score_due_hours(
                 patient.id, hour, V1_VERSION, getattr(exc, "orig", exc),
             )
             continue
+
+        # Step 4: Record in buffer (goes to pending; merged on commit).
+        if buffer is not None:
+            buffer.add_v1_scored_hour(patient.id, hour)
+            # Cache the latest state for _v1_ws_state (avoids DB query).
+            # Build the dict in the same shape as latest_v1_state().
+            buffer.set_v1_latest(patient.id, {
+                "model_version": V1_VERSION,
+                "clinical_hour": hour,
+                "clinical_timestamp": boundary,
+                "raw_score": float(raw_score),
+                "calibrated_probability": float(calibrated),
+                "threshold_positive": state["threshold_positive"],
+                "consecutive_positive_hours": state["consecutive_positive_hours"],
+                "elevated_state": state["elevated_state"],
+                "persistent_alert_state": state["persistent_alert_state"],
+                "threshold": RAW_THRESHOLD,
+            })
 
         if state["persistent_alert_state"]:
             events.extend(_ensure_v1_alert(session, patient, row, boundary))

@@ -12,6 +12,7 @@ from app.alerts.engine import evaluate_alerts, serialize_alert
 from app.core.config import settings
 from app.models.tables import Alert, Patient
 from app.services import risk_service, snapshots, v1_pipeline
+from app.services.backfill_buffer import BackfillBuffer
 from app.simulator.engine import VirtualHospital
 
 # Stage 3: last V1 clinical hour already pushed per patient over the WS
@@ -21,14 +22,21 @@ from app.simulator.engine import VirtualHospital
 _last_v1_hour_sent: dict[int, int | None] = {}
 
 
-def _v1_ws_state(session: Session, patient: Patient) -> dict | None:
+def _v1_ws_state(session: Session, patient: Patient,
+                 buffer: BackfillBuffer | None = None) -> dict | None:
     """V1 state to include in the patient.updated WS envelope, or None.
 
     Returns the latest V1 state only when a NEW hourly prediction landed
     since the last broadcast for this patient; otherwise None (the
     frontend keeps its last-known state). Absent key = "no change".
+
+    `buffer`: optional BackfillBuffer. When provided, the latest V1 state
+    is read from memory. None = query the database.
     """
-    latest = v1_pipeline.latest_v1_state(session, patient.id)
+    if buffer is not None:
+        latest = buffer.get_v1_latest(patient.id)
+    else:
+        latest = v1_pipeline.latest_v1_state(session, patient.id)
     latest_hour = latest["clinical_hour"] if latest else None
     if latest_hour != _last_v1_hour_sent.get(patient.id):
         _last_v1_hour_sent[patient.id] = latest_hour
@@ -37,10 +45,15 @@ def _v1_ws_state(session: Session, patient: Patient) -> dict | None:
 
 
 def run_pass(session: Session, hospital: VirtualHospital,
-             minutes: float) -> list[dict]:
+             minutes: float, buffer: BackfillBuffer | None = None) -> list[dict]:
     """Advance simulation by `minutes`, evaluate every patient, and
-    return WebSocket-ready event envelopes."""
-    updates, transitions = hospital.produce(session, minutes)
+    return WebSocket-ready event envelopes.
+
+    `buffer`: optional BackfillBuffer for the backfill path. When provided,
+    historical risk/observation queries are served from memory instead of
+    the database. None = live simulation behavior (always query DB).
+    """
+    updates, transitions = hospital.produce(session, minutes, buffer=buffer)
     now = hospital.sim_now
     events: list[dict] = []
     # Turnover transitions -> additive WebSocket events. The frontend store
@@ -70,7 +83,17 @@ def run_pass(session: Session, hospital: VirtualHospital,
             })
 
     for upd in updates:
-        patient = session.get(Patient, upd["db_id"])
+        # Patient metadata cache (Step 3): use buffered Patient if available.
+        # The cache is populated at backfill start and on turnover; discharged
+        # patients are removed. None = fall back to DB query.
+        if buffer is not None:
+            patient = buffer.get_patient(upd["db_id"])
+            if patient is None:
+                patient = session.get(Patient, upd["db_id"])
+                if patient is not None:
+                    buffer.cache_patient(upd["db_id"], patient)
+        else:
+            patient = session.get(Patient, upd["db_id"])
         if patient is None:
             continue
         # Stage 2: frozen V1 hourly scoring. Gated by RISK_MODEL_MODE:
@@ -81,7 +104,8 @@ def run_pass(session: Session, hospital: VirtualHospital,
         # is Stage 3 work.)
         v1_state: dict | None = None
         if settings.risk_model_mode in ("parallel", "v1"):
-            for alert_event in v1_pipeline.score_due_hours(session, patient, now):
+            for alert_event in v1_pipeline.score_due_hours(session, patient, now,
+                                                           buffer=buffer):
                 alert = alert_event["alert"]
                 events.append({
                     "type": alert_event["type"], "timestamp": now,
@@ -91,9 +115,16 @@ def run_pass(session: Session, hospital: VirtualHospital,
             # Stage 3: push V1 state over the existing patient.updated
             # envelope, but only when a NEW hourly prediction landed —
             # the frontend keeps its last-known V1 state otherwise.
-            v1_state = _v1_ws_state(session, patient)
-        evaluation = risk_service.evaluate_patient(session, patient, now)
-        risk_prev = risk_service.risk_30m_ago(session, patient.id, now)
+            v1_state = _v1_ws_state(session, patient, buffer=buffer)
+        evaluation = risk_service.evaluate_patient(session, patient, now,
+                                                     buffer=buffer)
+        # Record in buffer (goes to pending; merged on commit).
+        # Must happen after evaluate_patient flushes so the timestamp is set.
+        if buffer is not None:
+            buffer.add_risk(patient.id, now, evaluation["risk"],
+                            evaluation["level"])
+        risk_prev = risk_service.risk_30m_ago(session, patient.id, now,
+                                              buffer=buffer)
         trend = evaluation["risk"] - risk_prev if risk_prev is not None else 0.0
         if trend >= 8:
             trend_dir = "rapidly_rising"
@@ -128,14 +159,24 @@ def run_pass(session: Session, hospital: VirtualHospital,
         })
 
         for alert_event in evaluate_alerts(session, patient, evaluation, now,
-                                             risk_30m_ago_value=risk_prev):
+                                             risk_30m_ago_value=risk_prev,
+                                             buffer=buffer):
             alert = alert_event["alert"]
             events.append({
                 "type": alert_event["type"], "timestamp": now,
                 "patient_id": patient.display_id,
                 "payload": serialize_alert(alert, patient),
             })
-    session.commit()
+    try:
+        session.commit()
+    except Exception:
+        # Roll back buffer pending state to match DB rollback.
+        # Without this, the buffer would contain data that was never committed.
+        if buffer is not None:
+            buffer.rollback_pass()
+        raise
+    if buffer is not None:
+        buffer.commit_pass(now)
     return events
 
 
@@ -144,9 +185,17 @@ def run_backfill(session: Session, hospital: VirtualHospital,
                  progress_cb=None) -> None:
     """Run the 6h history backfill. progress_cb(completed, total) fires
     after each pass when given — used by the reset worker to publish
-    backfill progress; None keeps the historical call signature."""
-    steps = int(total_minutes / step_minutes)
-    for i in range(steps):
-        run_pass(session, hospital, step_minutes)
-        if progress_cb is not None:
-            progress_cb(i + 1, steps)
+    backfill progress; None keeps the historical call signature.
+
+    Creates a BackfillBuffer scoped to this backfill operation. The buffer
+    is destroyed afterwards (never reused across resets).
+    """
+    buffer = BackfillBuffer()
+    try:
+        steps = int(total_minutes / step_minutes)
+        for i in range(steps):
+            run_pass(session, hospital, step_minutes, buffer=buffer)
+            if progress_cb is not None:
+                progress_cb(i + 1, steps)
+    finally:
+        buffer.clear()
