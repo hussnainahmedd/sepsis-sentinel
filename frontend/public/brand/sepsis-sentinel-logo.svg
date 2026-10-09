@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 96">
+  <!-- SEPSIS SENTINEL — official horizontal logo lockup.
+       For light backgrounds. Symbol: "The Sentinel Pulse". -->
+  <g>
+    <rect x="19" y="19" width="58" height="58" rx="14" fill="#0d7038"/>
+    <path d="M26 51 H33 L37 43 L41 59 L47 35 L53 51 H60"
+          fill="none" stroke="#ffffff" stroke-width="5.5"
+          stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="66" cy="51" r="6" fill="#8fdcae"/>
+  </g>
+  <text x="96" y="46"
+        font-family="Inter, 'Segoe UI', system-ui, -apple-system, sans-serif"
+        font-size="29" font-weight="800" letter-spacing="0.5" fill="#0d7038">SEPSIS SENTINEL</text>
+  <text x="97" y="70"
+        font-family="Inter, 'Segoe UI', system-ui, -apple-system, sans-serif"
+        font-size="12" font-weight="600" letter-spacing="3.6" fill="#5f7a6a">EARLY WARNING SYSTEM</text>
+</svg>

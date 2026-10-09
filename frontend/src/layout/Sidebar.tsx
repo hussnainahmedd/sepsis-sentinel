@@ -1,10 +1,11 @@
 import { NavLink } from "react-router-dom";
 import {
-  Activity, BarChart3, BellRing, FlaskConical, LayoutDashboard,
+  BarChart3, BellRing, FlaskConical, LayoutDashboard,
   MessagesSquare, Server, Users, Workflow,
 } from "lucide-react";
 import { useClinicalStore } from "../stores/clinicalStore";
 import { cn } from "../utils/cn";
+import { SentinelMark } from "../components/Brand";
 
 const NAV_GROUPS = [
   {
@@ -79,9 +80,7 @@ export function Sidebar() {
   return (
     <aside className="sticky top-0 hidden h-screen w-[228px] shrink-0 flex-col border-r border-line bg-ink-900 lg:flex">
       <div className="flex items-center gap-3 px-5 pb-5 pt-6">
-        <div className="flex h-10 w-10 items-center justify-center rounded-[10px] bg-clinical-600 text-white">
-          <Activity size={20} strokeWidth={2.2} />
-        </div>
+        <SentinelMark size={40} className="shrink-0 rounded-[10px]" />
         <div>
           <p className="font-display text-[14.5px] font-bold leading-tight tracking-wide text-fog-100">
             SEPSIS SENTINEL
@@ -117,6 +116,12 @@ export function MobileNav() {
       className="flex gap-1 overflow-x-auto border-b border-line bg-ink-900 px-3 py-2 lg:hidden"
       aria-label="Primary"
     >
+      <span className="flex shrink-0 items-center gap-2 pr-2">
+        <SentinelMark size={28} className="rounded-[7px]" />
+        <span className="whitespace-nowrap font-display text-[12px] font-bold tracking-wide text-fog-100">
+          SEPSIS SENTINEL
+        </span>
+      </span>
       {NAV_GROUPS.flatMap((g) => g.items).map(({ to, label, icon: Icon, end }) => (
         <NavLink
           key={to}
