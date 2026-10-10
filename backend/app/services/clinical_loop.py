@@ -14,6 +14,7 @@ from app.alerts.engine import evaluate_alerts, serialize_alert
 from app.core.config import settings
 from app.models.tables import Alert, Patient, RiskPrediction
 from app.services import risk_service, snapshots, v1_pipeline
+from app.services import perf_diagnostics as perf
 from app.services.backfill_buffer import BackfillBuffer
 from app.simulator.engine import VirtualHospital
 
@@ -55,7 +56,35 @@ def run_pass(session: Session, hospital: VirtualHospital,
     historical risk/observation queries are served from memory instead of
     the database. None = live simulation behavior (always query DB).
     """
-    updates, transitions = hospital.produce(session, minutes, buffer=buffer)
+    # Phase 4 Stage 3A: opt-in perf diagnostics. begin_pass/end_pass are
+    # no-ops unless CLINICAL_PERF_DIAGNOSTICS=true. They never alter
+    # clinical behavior — timing observation only.
+    perf.begin_pass()
+    try:
+        events = _run_pass_inner(session, hospital, minutes, buffer=buffer)
+    except Exception:
+        perf.end_pass(ok=False)
+        raise
+    record = perf.end_pass(ok=True)
+    if record is not None:
+        # perf.update flows through the existing broadcast path like any
+        # other event. Payload is aggregates only — no patient ids, SQL
+        # text, parameters, or clinical values.
+        sim_now = hospital.sim_now
+        events.append({
+            "type": "perf.update",
+            "timestamp": sim_now,
+            "patient_id": None,
+            "payload": record,
+        })
+    return events
+
+
+def _run_pass_inner(session: Session, hospital: VirtualHospital,
+                    minutes: float, buffer: BackfillBuffer | None = None) -> list[dict]:
+    """Timed body of run_pass. See run_pass for the contract."""
+    with perf.phase("produce"):
+        updates, transitions = hospital.produce(session, minutes, buffer=buffer)
     now = hospital.sim_now
     events: list[dict] = []
     # Stage 2 optimization: batch the 30m-ago risk lookups into one query.
@@ -66,6 +95,8 @@ def run_pass(session: Session, hospital: VirtualHospital,
     # query's behavior (ORDER BY timestamp DESC LIMIT 1), which had the
     # same ambiguity. No new tie-breaking rule introduced.
     # Only for live mode (buffer=None); backfill uses the buffer.
+    # Phase 4 Stage 3A: time the three batched prefetches as one phase.
+    _t_batch = perf.start("batch_prefetch")
     risk_30m_cache: dict[int, float | None] = {}
     if buffer is None and updates:
         from sqlalchemy import func
@@ -130,6 +161,7 @@ def run_pass(session: Session, hospital: VirtualHospital,
         )
         for _vpid, _hour in _vrows:
             v1_scored_map[_vpid].add(_hour)
+    perf.stop("batch_prefetch", _t_batch)
     # Turnover transitions -> additive WebSocket events. The frontend store
     # handles patient.admitted / patient.discharged; alert.resolved keeps the
     # alert board honest for discharge-resolved alerts.
@@ -156,6 +188,7 @@ def run_pass(session: Session, hospital: VirtualHospital,
                 "payload": serialize_alert(alert, pat),
             })
 
+    _t_patients = perf.start("patients")
     for upd in updates:
         # Patient metadata cache (Step 3): use buffered Patient if available.
         # The cache is populated at backfill start and on turnover; discharged
@@ -181,6 +214,7 @@ def run_pass(session: Session, hospital: VirtualHospital,
         # is Stage 3 work.)
         v1_state: dict | None = None
         if settings.risk_model_mode in ("parallel", "v1"):
+            _t_v1 = perf.start("v1")
             # Stage 2B: pass batched scored-hours set if available
             _scored = v1_scored_map.get(patient.id) if buffer is None else None
             for alert_event in v1_pipeline.score_due_hours(session, patient, now,
@@ -196,6 +230,7 @@ def run_pass(session: Session, hospital: VirtualHospital,
             # envelope, but only when a NEW hourly prediction landed —
             # the frontend keeps its last-known V1 state otherwise.
             v1_state = _v1_ws_state(session, patient, buffer=buffer)
+            perf.stop("v1", _t_v1)
         evaluation = risk_service.evaluate_patient(session, patient, now,
                                                      buffer=buffer)
         # Record in buffer (goes to pending; merged on commit).
@@ -251,8 +286,10 @@ def run_pass(session: Session, hospital: VirtualHospital,
                 "patient_id": patient.display_id,
                 "payload": serialize_alert(alert, patient),
             })
+    perf.stop("patients", _t_patients)
     try:
-        session.commit()
+        with perf.phase("commit"):
+            session.commit()
     except Exception:
         # Roll back buffer pending state to match DB rollback.
         # Without this, the buffer would contain data that was never committed.

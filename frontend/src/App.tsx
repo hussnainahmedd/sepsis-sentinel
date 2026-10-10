@@ -17,6 +17,7 @@ import Analytics from "./pages/Analytics";
 import Integration from "./pages/Integration";
 import Research from "./pages/Research";
 import SystemPage from "./pages/SystemPage";
+import DiagnosticsPage from "./pages/DiagnosticsPage";
 import Assistant from "./pages/Assistant";
 
 function useBootstrap() {
@@ -157,6 +158,7 @@ export default function App() {
                 <Route path="/integration" element={<Integration />} />
                 <Route path="/research" element={<Research />} />
                 <Route path="/system" element={<SystemPage />} />
+                <Route path="/diagnostics" element={<DiagnosticsPage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
               <footer className="mt-10 border-t border-line pt-4 pb-2">

@@ -194,3 +194,32 @@ export interface WsEvent {
   patient_id: string | null;
   payload: Record<string, unknown>;
 }
+
+/** Backend health response (GET /api/v1/health). */
+export interface HealthStatus {
+  status: string;
+  database: string;
+  simulation: string;
+  websocket_clients: number;
+  prototype: string;
+  risk_model_mode: string;
+  /** Phase 4 Stage 3A: true when the backend emits perf.update events. */
+  perf_diagnostics: boolean;
+}
+
+/** Per-pass performance record from a perf.update WS event payload.
+ *  All durations in milliseconds. sql_ms is database *interaction* time
+ *  (server + network + driver), not isolated PostgreSQL execution time.
+ *  Phase durations overlap sql_ms and pass_ms — do not sum them. */
+export interface PerfPassMetrics {
+  ok: boolean;
+  pass_ms: number;
+  pass_start_interval_ms: number;
+  sql_count: number;
+  sql_ms: number;
+  /** First statement of the pass; includes connection checkout (NullPool). */
+  first_sql_ms: number;
+  /** Previous pass's WebSocket broadcast time (null when unavailable). */
+  ws_publish_ms: number | null;
+  phases: Record<string, number>;
+}

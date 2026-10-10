@@ -29,6 +29,7 @@ from app.core.config import PROTOTYPE_LABEL
 from app.core.security import limiter, warn_if_unprotected
 from app.database.db import SessionLocal, init_db
 from app.services import clinical_loop
+from app.services import perf_diagnostics
 from app.simulator.engine import hospital
 from app.websocket.manager import manager
 
@@ -85,8 +86,17 @@ async def _engine_loop() -> None:
                     events = await asyncio.to_thread(_run_one_pass)
                 finally:
                     hospital.pass_in_flight = False
+                # Phase 4 Stage 3A: time WebSocket publication of this pass's
+                # events. Handed to perf_diagnostics; attached to the NEXT
+                # pass record as ws_publish_ms (labelled as previous pass).
+                if perf_diagnostics.enabled():
+                    _t_ws = time.perf_counter()
                 for event in events:
                     await manager.broadcast(event)
+                if perf_diagnostics.enabled():
+                    perf_diagnostics.note_ws_publish_ms(
+                        (time.perf_counter() - _t_ws) * 1000.0
+                    )
         except asyncio.CancelledError:
             raise
         except Exception:

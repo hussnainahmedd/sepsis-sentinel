@@ -38,6 +38,10 @@ def _make_engine():
         pool_kwargs = {"poolclass": NullPool}
     eng = create_engine(url, connect_args=connect_args, pool_pre_ping=True,
                         **pool_kwargs)
+    # Phase 4 Stage 3A: opt-in perf diagnostics. Handlers check a per-thread
+    # flag, so overhead when disabled is a dict lookup per statement.
+    from app.services import perf_diagnostics
+    perf_diagnostics.register_listeners(eng)
     if url.startswith("sqlite"):
         from sqlalchemy import event
 

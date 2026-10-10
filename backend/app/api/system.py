@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.config import DATA_LABEL, PROTOTYPE_LABEL, settings
 from app.database.db import get_session
 from app.models.tables import AuditLog
+from app.services import perf_diagnostics
 from app.simulator.engine import hospital
 from app.websocket.manager import manager
 
@@ -28,6 +29,10 @@ def health(session: Session = Depends(get_session)):
         "websocket_clients": manager.connection_count,
         "prototype": PROTOTYPE_LABEL,
         "risk_model_mode": settings.risk_model_mode,
+        # Phase 4 Stage 3A: lets the diagnostics page know whether the
+        # backend is emitting perf.update events. Render env changes need
+        # a service restart/redeploy to take effect.
+        "perf_diagnostics": perf_diagnostics.enabled(),
     }
 
 

@@ -1,5 +1,5 @@
 import type {
-  Analytics, ClinicalAlert, DashboardSummary, Observation, Patient,
+  Analytics, ClinicalAlert, DashboardSummary, HealthStatus, Observation, Patient,
   ResetAccepted, ResetStatus, RiskPoint, SimStatus, SystemStatus, TimelineEvent,
 } from "../types/contracts";
 import { getDemoToken } from "./demoToken";
@@ -119,6 +119,8 @@ export const api = {
   summary: () => req<DashboardSummary>("/api/v1/dashboard/summary"),
   analytics: () => req<Analytics>("/api/v1/analytics"),
   systemStatus: () => req<SystemStatus>("/api/v1/system/status"),
+  /** Phase 4 Stage 3A: backend health incl. perf_diagnostics flag. */
+  health: () => req<HealthStatus>("/api/v1/health"),
   simStatus: () => req<SimStatus>("/api/v1/simulation/status"),
   simStart: () => req<SimStatus>("/api/v1/simulation/start", { method: "POST" }),
   simPause: () => req<SimStatus>("/api/v1/simulation/pause", { method: "POST" }),
