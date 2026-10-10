@@ -208,6 +208,7 @@ def score_due_hours(
     sim_now: datetime,
     predictor=None,
     buffer=None,
+    scored_hours: set[int] | None = None,
 ) -> list[dict]:
     """Score completed clinical hours lacking a V1 prediction, oldest first.
 
@@ -233,8 +234,11 @@ def score_due_hours(
     # Step 4: Use buffer for scored-hours check if available.
     # During backfill, we track all scored hours in memory; the buffer
     # starts empty (fresh backfill) and we add each hour as we score it.
+    # Stage 2B: if scored_hours is provided (batched prefetch), use it.
     if buffer is not None:
         scored = buffer.get_v1_scored_hours(patient.id)
+    elif scored_hours is not None:
+        scored = scored_hours
     else:
         scored = {
             r[0]

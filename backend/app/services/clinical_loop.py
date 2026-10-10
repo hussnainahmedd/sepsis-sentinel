@@ -97,6 +97,39 @@ def run_pass(session: Session, hospital: VirtualHospital,
         for pid in patient_ids:
             if pid not in risk_30m_cache:
                 risk_30m_cache[pid] = None
+    # Stage 2A optimization: batch patient SELECTs into one query.
+    # For live mode (buffer=None), fetch all 24 patients upfront instead of
+    # 24 individual session.get() calls. Uses a dict for O(1) lookup in the
+    # loop below. Missing patients -> None (matches session.get behavior).
+    # Only for live mode; backfill uses the buffer cache.
+    patient_map: dict[int, Patient | None] = {}
+    if buffer is None and updates:
+        _pids = [upd["db_id"] for upd in updates]
+        _rows = session.query(Patient).filter(Patient.id.in_(_pids)).all()
+        _by_id = {p.id: p for p in _rows}
+        for _pid in _pids:
+            patient_map[_pid] = _by_id.get(_pid)  # None if missing
+    # Stage 2B optimization: batch V1 scored-hours checks into one query.
+    # For live mode, fetch all scored (patient_id, clinical_hour) pairs upfront
+    # instead of 24 individual queries. Maps patient_id -> set of hours.
+    # Only for live mode; backfill uses the buffer.
+    v1_scored_map: dict[int, set[int]] = {}
+    if buffer is None and updates and settings.risk_model_mode in ("parallel", "v1"):
+        from app.models.tables import V1HourlyPrediction
+        from app.services.v1_pipeline import V1_VERSION
+        _vpids = [upd["db_id"] for upd in updates]
+        # Initialize all patients with empty sets (handles no-history case)
+        for _pid in _vpids:
+            v1_scored_map[_pid] = set()
+        _vrows = (
+            session.query(V1HourlyPrediction.patient_id,
+                          V1HourlyPrediction.clinical_hour)
+            .filter(V1HourlyPrediction.patient_id.in_(_vpids),
+                    V1HourlyPrediction.model_version == V1_VERSION)
+            .all()
+        )
+        for _vpid, _hour in _vrows:
+            v1_scored_map[_vpid].add(_hour)
     # Turnover transitions -> additive WebSocket events. The frontend store
     # handles patient.admitted / patient.discharged; alert.resolved keeps the
     # alert board honest for discharge-resolved alerts.
@@ -133,6 +166,9 @@ def run_pass(session: Session, hospital: VirtualHospital,
                 patient = session.get(Patient, upd["db_id"])
                 if patient is not None:
                     buffer.cache_patient(upd["db_id"], patient)
+        elif upd["db_id"] in patient_map:
+            # Stage 2A: use batched prefetch (live mode)
+            patient = patient_map[upd["db_id"]]
         else:
             patient = session.get(Patient, upd["db_id"])
         if patient is None:
@@ -145,8 +181,11 @@ def run_pass(session: Session, hospital: VirtualHospital,
         # is Stage 3 work.)
         v1_state: dict | None = None
         if settings.risk_model_mode in ("parallel", "v1"):
+            # Stage 2B: pass batched scored-hours set if available
+            _scored = v1_scored_map.get(patient.id) if buffer is None else None
             for alert_event in v1_pipeline.score_due_hours(session, patient, now,
-                                                           buffer=buffer):
+                                                           buffer=buffer,
+                                                           scored_hours=_scored):
                 alert = alert_event["alert"]
                 events.append({
                     "type": alert_event["type"], "timestamp": now,
