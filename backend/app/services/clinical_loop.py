@@ -10,7 +10,7 @@ from datetime import timedelta
 
 from sqlalchemy.orm import Session
 
-from app.alerts.engine import evaluate_alerts, serialize_alert
+from app.alerts.engine import _UNSET, evaluate_alerts, serialize_alert
 from app.core.config import settings
 from app.models.tables import Alert, Patient, RiskPrediction
 from app.services import risk_service, snapshots, v1_pipeline
@@ -161,6 +161,44 @@ def _run_pass_inner(session: Session, hospital: VirtualHospital,
         )
         for _vpid, _hour in _vrows:
             v1_scored_map[_vpid].add(_hour)
+    # Stage 3B Option A: batch previous-risk lookups into one query.
+    # For live mode, fetch the latest risk prediction with timestamp < now
+    # for all patients upfront instead of 24 individual queries. Uses
+    # ROW_NUMBER() like Phase 3. Strict < excludes the just-inserted
+    # prediction (timestamp == now); no risk-history writes occur between
+    # this prefetch and evaluate_alerts() for the same patient.
+    # Only for live mode; backfill uses the buffer.
+    # Included in the batch_prefetch phase timing above.
+    prev_risk_cache: dict[int, tuple[float, str] | None] = {}
+    if buffer is None and updates:
+        from sqlalchemy import func as _func
+        _ppids = [upd["db_id"] for upd in updates]
+        for _pid in _ppids:
+            prev_risk_cache[_pid] = None  # None if no previous record
+        _pranked = (
+            session.query(
+                RiskPrediction.patient_id,
+                RiskPrediction.risk_probability,
+                RiskPrediction.risk_level,
+                _func.row_number()
+                .over(partition_by=RiskPrediction.patient_id,
+                      order_by=(RiskPrediction.timestamp.desc(),
+                                RiskPrediction.id.desc()))
+                .label("rn"),
+            )
+            .filter(RiskPrediction.patient_id.in_(_ppids),
+                    RiskPrediction.timestamp < now)
+            .subquery()
+        )
+        _prows = (
+            session.query(_pranked.c.patient_id,
+                          _pranked.c.risk_probability,
+                          _pranked.c.risk_level)
+            .filter(_pranked.c.rn == 1)
+            .all()
+        )
+        for _ppid, _pprob, _plevel in _prows:
+            prev_risk_cache[_ppid] = (_pprob, _plevel)
     perf.stop("batch_prefetch", _t_batch)
     # Turnover transitions -> additive WebSocket events. The frontend store
     # handles patient.admitted / patient.discharged; alert.resolved keeps the
@@ -277,8 +315,12 @@ def _run_pass_inner(session: Session, hospital: VirtualHospital,
             "patient_id": patient.display_id, "payload": payload,
         })
 
+        # Stage 3B Option A: pass batched prev-risk tuple if available.
+        # For buffer mode, evaluate_alerts uses the buffer (prev_data=_UNSET).
+        _prev = prev_risk_cache.get(patient.id, _UNSET) if buffer is None else _UNSET
         for alert_event in evaluate_alerts(session, patient, evaluation, now,
                                              risk_30m_ago_value=risk_prev,
+                                             prev_data=_prev,
                                              buffer=buffer):
             alert = alert_event["alert"]
             events.append({

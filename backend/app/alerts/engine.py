@@ -86,6 +86,7 @@ _UNSET: Any = object()  # sentinel: distinguishes "not passed" from None
 def evaluate_alerts(session: Session, patient: Patient, evaluation: dict,
                     now: datetime,
                     risk_30m_ago_value: float | None | Any = _UNSET,
+                    prev_data: tuple[float, str] | None | Any = _UNSET,
                     buffer: Any | None = None) -> list[dict]:
     """Apply alert rules after a fresh prediction. Returns WS-ready events.
 
@@ -93,6 +94,13 @@ def evaluate_alerts(session: Session, patient: Patient, evaluation: dict,
     caller (run_pass) already queries this for trend calculation with
     identical (patient, now) and no intervening risk-history writes, so
     passing it avoids a duplicate query. _UNSET = query as before.
+
+    `prev_data`: optional pre-computed (risk_probability, risk_level) of
+    the latest prediction with timestamp < now, or None if none exists.
+    The caller (run_pass) batches this for all patients with identical
+    (patient, now); no risk-history writes for this patient occur between
+    the batch and this call (the just-inserted prediction has
+    timestamp == now, excluded by strict <). _UNSET = query as before.
 
     `buffer`: optional BackfillBuffer. When provided, the previous-prediction
     and auto-resolve window queries are served from memory. None = query DB.
@@ -105,7 +113,20 @@ def evaluate_alerts(session: Session, patient: Patient, evaluation: dict,
 
     # Previous prediction (the one before the just-persisted current one).
     # Step 1: Use buffer if available (matches SQL exactly).
-    if buffer is not None:
+    # Step 1b: Use batched prev_data if provided (Stage 3B Option A).
+    if prev_data is not _UNSET:
+        if prev_data is not None:
+            prev_risk_val, prev_level = prev_data
+            # Create a lightweight stand-in for the ORM object.
+            # Only risk_level and risk_probability are accessed below.
+            class _Prev:
+                pass
+            prev = _Prev()
+            prev.risk_level = prev_level
+            prev.risk_probability = prev_risk_val
+        else:
+            prev = None
+    elif buffer is not None:
         prev_data = buffer.get_prev_prediction(patient.id, now)
         if prev_data is not None:
             prev_risk_val, prev_level = prev_data
