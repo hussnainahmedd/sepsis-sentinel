@@ -6,6 +6,7 @@ engine read the results; nothing else re-implements scoring.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -14,17 +15,24 @@ from app.ml.risk_model import get_risk_model
 from app.models.tables import Observation, Patient, RiskPrediction
 from app.services.features import build_features, features_to_dict
 
+_UNSET: Any = object()  # sentinel: distinguishes "not passed" from None/[]
+
 _model = get_risk_model()
 FEATURE_WINDOW_MINUTES = 130  # covers delta_30m, 60m slopes, 120m duration
 
 
 def evaluate_patient(session: Session, patient: Patient, now: datetime,
-                     buffer=None) -> dict:
+                     buffer=None, prefetched_obs: list | Any = _UNSET) -> dict:
     """Compute and persist a risk prediction for one patient at `now`.
 
     `buffer`: optional BackfillBuffer. When provided, the 130-minute
     observation history is read from memory instead of the database.
     None = query the database (live simulation behavior).
+
+    `prefetched_obs`: optional pre-fetched list of Observation rows for this
+    patient (Stage 3B Option B). The caller (run_pass) batches the 130-minute
+    window for all patients after hospital.produce(), so the batch sees this
+    pass's observations in the same transaction. _UNSET = query as before.
     """
     if buffer is not None:
         # Step 2: observation buffer. Must match the SQL query exactly:
@@ -34,6 +42,12 @@ def evaluate_patient(session: Session, patient: Patient, now: datetime,
             patient.id, now - timedelta(minutes=FEATURE_WINDOW_MINUTES), now)
         obs = [{"timestamp": r["timestamp"], "measurement_type": r["measurement_type"],
                 "value": r["value"], "quality": r["quality"]} for r in rows]
+    elif prefetched_obs is not _UNSET:
+        # Stage 3B Option B: use batched observations. The batch query uses
+        # identical filters and ordering (plus id tie-break); rows are ORM
+        # Observation objects like the individual query returns.
+        obs = [{"timestamp": r.timestamp, "measurement_type": r.measurement_type,
+                "value": r.value, "quality": r.quality} for r in prefetched_obs]
     else:
         rows = (
             session.query(Observation)

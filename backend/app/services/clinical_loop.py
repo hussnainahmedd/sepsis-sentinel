@@ -199,6 +199,31 @@ def _run_pass_inner(session: Session, hospital: VirtualHospital,
         )
         for _ppid, _pprob, _plevel in _prows:
             prev_risk_cache[_ppid] = (_pprob, _plevel)
+    # Stage 3B Option B: batch observation-window lookups into one query.
+    # For live mode, fetch the 130-minute observation window for all patients
+    # upfront instead of 24 individual queries. Must run after
+    # hospital.produce() (which bulk-inserts this pass's observations with
+    # timestamp == now) so the batch sees them in the same transaction.
+    # Only for live mode; backfill uses the buffer.
+    # Included in the batch_prefetch phase timing above.
+    from app.models.tables import Observation as _Obs
+    from app.services.risk_service import FEATURE_WINDOW_MINUTES as _FWM
+    obs_window_map: dict[int, list] = {}
+    if buffer is None and updates:
+        from datetime import timedelta as _td
+        _opids = [upd["db_id"] for upd in updates]
+        for _pid in _opids:
+            obs_window_map[_pid] = []  # empty if no history
+        _orows = (
+            session.query(_Obs)
+            .filter(_Obs.patient_id.in_(_opids),
+                    _Obs.timestamp <= now,
+                    _Obs.timestamp >= now - _td(minutes=_FWM))
+            .order_by(_Obs.patient_id, _Obs.timestamp, _Obs.id)
+            .all()
+        )
+        for _r in _orows:
+            obs_window_map[_r.patient_id].append(_r)
     perf.stop("batch_prefetch", _t_batch)
     # Turnover transitions -> additive WebSocket events. The frontend store
     # handles patient.admitted / patient.discharged; alert.resolved keeps the
@@ -269,8 +294,16 @@ def _run_pass_inner(session: Session, hospital: VirtualHospital,
             # the frontend keeps its last-known V1 state otherwise.
             v1_state = _v1_ws_state(session, patient, buffer=buffer)
             perf.stop("v1", _t_v1)
-        evaluation = risk_service.evaluate_patient(session, patient, now,
-                                                     buffer=buffer)
+        # Stage 3B Option B: pass batched observations if available.
+        # For buffer mode or when batching is disabled, call without
+        # prefetched_obs (defaults to _UNSET -> queries as before).
+        if buffer is None and patient.id in obs_window_map:
+            evaluation = risk_service.evaluate_patient(session, patient, now,
+                                                         buffer=buffer,
+                                                         prefetched_obs=obs_window_map[patient.id])
+        else:
+            evaluation = risk_service.evaluate_patient(session, patient, now,
+                                                         buffer=buffer)
         # Record in buffer (goes to pending; merged on commit).
         # Must happen after evaluate_patient flushes so the timestamp is set.
         if buffer is not None:
