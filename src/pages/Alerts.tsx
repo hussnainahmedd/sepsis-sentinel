@@ -232,7 +232,7 @@ function AlertDrawer({
               {notice.text}
             </p>
           )}
-          {actionable && alert.status !== "ACKNOWLEDGED" && (
+          {alert.status === "NEW" && (
             <Button variant="primary" className="w-full justify-center" disabled={busy}
               onClick={() => act(() => api.acknowledge(alert.id), "Alert acknowledged.")}>
               Acknowledge Alert
