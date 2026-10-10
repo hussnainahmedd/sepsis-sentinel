@@ -144,7 +144,8 @@ def evaluate_alerts(session: Session, patient: Patient, evaluation: dict,
             session.query(RiskPrediction)
             .filter(RiskPrediction.patient_id == patient.id,
                     RiskPrediction.timestamp < now)
-            .order_by(RiskPrediction.timestamp.desc())
+            .order_by(RiskPrediction.timestamp.desc(),
+                      RiskPrediction.id.desc())
             .first()
         )
     prev_level = prev.risk_level if prev else "LOW"
