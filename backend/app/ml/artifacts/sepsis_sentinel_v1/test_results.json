@@ -1,0 +1,41 @@
+{
+  "dataset_split": "untouched patient-level test set",
+  "patients": 6051,
+  "hourly_rows": 234302,
+  "positive_patients": 440,
+  "negative_patients": 5611,
+  "positive_hourly_rows": 4194,
+  "hourly_prevalence": 0.0179,
+  "discrimination": {
+    "auroc": 0.8449526974205366,
+    "auprc": 0.13660801735277195
+  },
+  "calibration": {
+    "brier_score": 0.016597542844795816,
+    "log_loss": 0.07383567090478577,
+    "ece": 0.00221342512210077
+  },
+  "locked_alert_policy": {
+    "raw_threshold": 0.6,
+    "persistence_hours": 2,
+    "patient_sensitivity": 0.775,
+    "patient_specificity": 0.7875601497059348,
+    "patient_precision": 0.22243966079582517,
+    "patient_f1": 0.3456664977192093,
+    "false_alert_patient_rate": 0.21243985029406523
+  },
+  "early_warning": {
+    "evaluation_window": "-24h to +6h relative to first positive Challenge label",
+    "windowed_detection_rate": 0.7318181818181818,
+    "median_lead_hours": 19.5,
+    "important_note": "Lead time is relative to the first positive Challenge 2019 SepsisLabel and must not be interpreted as exact time before physical sepsis onset."
+  },
+  "methodology_lock": {
+    "model_retrained_on_test": false,
+    "threshold_tuned_on_test": false,
+    "features_selected_using_test": false,
+    "calibration_fitted_on_test": false,
+    "hyperparameters_changed_using_test": false,
+    "clinical_validation_performed": false
+  }
+}
