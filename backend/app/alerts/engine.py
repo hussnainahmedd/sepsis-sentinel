@@ -87,6 +87,7 @@ def evaluate_alerts(session: Session, patient: Patient, evaluation: dict,
                     now: datetime,
                     risk_30m_ago_value: float | None | Any = _UNSET,
                     prev_data: tuple[float, str] | None | Any = _UNSET,
+                    autoresolve_data: list[tuple] | None | Any = _UNSET,
                     buffer: Any | None = None) -> list[dict]:
     """Apply alert rules after a fresh prediction. Returns WS-ready events.
 
@@ -101,6 +102,12 @@ def evaluate_alerts(session: Session, patient: Patient, evaluation: dict,
     (patient, now); no risk-history writes for this patient occur between
     the batch and this call (the just-inserted prediction has
     timestamp == now, excluded by strict <). _UNSET = query as before.
+
+    `autoresolve_data`: optional pre-computed list of (timestamp,
+    risk_probability) tuples for this patient with timestamp >= window_start,
+    EXCLUDING the current pass's prediction (which is flushed after the
+    batch runs). The caller appends the current prediction before passing.
+    _UNSET = query as before.
 
     `buffer`: optional BackfillBuffer. When provided, the previous-prediction
     and auto-resolve window queries are served from memory. None = query DB.
@@ -201,7 +208,20 @@ def evaluate_alerts(session: Session, patient: Patient, evaluation: dict,
     if risk < rules.auto_resolve_below:
         window_start = now - timedelta(minutes=rules.auto_resolve_minutes)
         # Step 1: Use buffer if available (matches SQL exactly).
-        if buffer is not None:
+        # Step 1b: Use batched autoresolve_data if provided (Stage 4).
+        if autoresolve_data is not _UNSET:
+            # autoresolve_data contains historical (timestamp, prob) tuples;
+            # the caller appends the current prediction (timestamp=now).
+            # Build stand-ins matching what the logic below expects.
+            class _RiskPoint:
+                pass
+            recent = []
+            for ts, prob in autoresolve_data:
+                rp = _RiskPoint()
+                rp.timestamp = ts
+                rp.risk_probability = prob
+                recent.append(rp)
+        elif buffer is not None:
             recent_data = buffer.get_risk_window(patient.id, window_start)
             # Convert to stand-ins with timestamp and risk_probability.
             # The logic below uses min(p.timestamp) and p.risk_probability.

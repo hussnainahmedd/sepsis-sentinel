@@ -224,6 +224,29 @@ def _run_pass_inner(session: Session, hospital: VirtualHospital,
         )
         for _r in _orows:
             obs_window_map[_r.patient_id].append(_r)
+    # Stage 4 Candidate 1: batch autoresolve window queries into one query.
+    # For live mode, fetch (timestamp, risk_probability) for all patients with
+    # timestamp >= window_start. The current pass's predictions are flushed
+    # AFTER this batch runs, so the caller appends them in-loop (see below).
+    # Only for live mode; backfill uses the buffer.
+    # Included in the batch_prefetch phase timing above.
+    autoresolve_map: dict[int, list[tuple]] = {}
+    if buffer is None and updates:
+        _ar_window_start = now - timedelta(
+            minutes=settings.alert_rules.auto_resolve_minutes)
+        _apids = [upd["db_id"] for upd in updates]
+        for _pid in _apids:
+            autoresolve_map[_pid] = []  # empty if no history in window
+        _arows = (
+            session.query(RiskPrediction.patient_id,
+                          RiskPrediction.timestamp,
+                          RiskPrediction.risk_probability)
+            .filter(RiskPrediction.patient_id.in_(_apids),
+                    RiskPrediction.timestamp >= _ar_window_start)
+            .all()
+        )
+        for _apid, _ats, _aprob in _arows:
+            autoresolve_map[_apid].append((_ats, _aprob))
     perf.stop("batch_prefetch", _t_batch)
     # Turnover transitions -> additive WebSocket events. The frontend store
     # handles patient.admitted / patient.discharged; alert.resolved keeps the
@@ -351,9 +374,17 @@ def _run_pass_inner(session: Session, hospital: VirtualHospital,
         # Stage 3B Option A: pass batched prev-risk tuple if available.
         # For buffer mode, evaluate_alerts uses the buffer (prev_data=_UNSET).
         _prev = prev_risk_cache.get(patient.id, _UNSET) if buffer is None else _UNSET
+        # Stage 4 Candidate 1: pass batched autoresolve data with current
+        # prediction appended (it was flushed after the batch ran).
+        # For buffer mode, evaluate_alerts uses the buffer.
+        if buffer is None and patient.id in autoresolve_map:
+            _ar_data = autoresolve_map[patient.id] + [(now, evaluation["risk"])]
+        else:
+            _ar_data = _UNSET
         for alert_event in evaluate_alerts(session, patient, evaluation, now,
                                              risk_30m_ago_value=risk_prev,
                                              prev_data=_prev,
+                                             autoresolve_data=_ar_data,
                                              buffer=buffer):
             alert = alert_event["alert"]
             events.append({
