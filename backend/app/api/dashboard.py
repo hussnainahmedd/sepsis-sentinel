@@ -18,7 +18,7 @@ router = APIRouter(prefix="/api/v1", tags=["dashboard"])
 
 @router.get("/dashboard/summary")
 def summary(session: Session = Depends(get_session)):
-    snaps = snap.all_snapshots(session)
+    snaps = snap.all_snapshots_batched(session)
     by_level = {"LOW": 0, "MODERATE": 0, "HIGH": 0, "CRITICAL": 0}
     for s in snaps:
         by_level[s["risk_level"]] = by_level.get(s["risk_level"], 0) + 1
@@ -42,7 +42,7 @@ def summary(session: Session = Depends(get_session)):
 
 @router.get("/analytics")
 def analytics(session: Session = Depends(get_session)):
-    snaps = snap.all_snapshots(session)
+    snaps = snap.all_snapshots_batched(session)
     by_level = {"LOW": 0, "MODERATE": 0, "HIGH": 0, "CRITICAL": 0}
     for s in snaps:
         by_level[s["risk_level"]] += 1
