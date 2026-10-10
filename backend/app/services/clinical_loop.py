@@ -6,11 +6,13 @@ exactly the pipeline that keeps running afterwards.
 """
 from __future__ import annotations
 
+from datetime import timedelta
+
 from sqlalchemy.orm import Session
 
 from app.alerts.engine import evaluate_alerts, serialize_alert
 from app.core.config import settings
-from app.models.tables import Alert, Patient
+from app.models.tables import Alert, Patient, RiskPrediction
 from app.services import risk_service, snapshots, v1_pipeline
 from app.services.backfill_buffer import BackfillBuffer
 from app.simulator.engine import VirtualHospital
@@ -56,6 +58,45 @@ def run_pass(session: Session, hospital: VirtualHospital,
     updates, transitions = hospital.produce(session, minutes, buffer=buffer)
     now = hospital.sim_now
     events: list[dict] = []
+    # Stage 2 optimization: batch the 30m-ago risk lookups into one query.
+    # Uses ROW_NUMBER() window function to get at most one row per patient
+    # (the latest with timestamp <= ref). Bounded result: max 24 rows.
+    # Tie-breaking: if two predictions share the same timestamp, the
+    # database picks arbitrarily — this matches the original per-patient
+    # query's behavior (ORDER BY timestamp DESC LIMIT 1), which had the
+    # same ambiguity. No new tie-breaking rule introduced.
+    # Only for live mode (buffer=None); backfill uses the buffer.
+    risk_30m_cache: dict[int, float | None] = {}
+    if buffer is None and updates:
+        from sqlalchemy import func
+        ref = now - timedelta(minutes=30)
+        patient_ids = [upd["db_id"] for upd in updates]
+        # Subquery: rank predictions per patient by timestamp DESC
+        ranked = (
+            session.query(
+                RiskPrediction.patient_id,
+                RiskPrediction.risk_probability,
+                func.row_number()
+                .over(partition_by=RiskPrediction.patient_id,
+                      order_by=RiskPrediction.timestamp.desc())
+                .label("rn"),
+            )
+            .filter(RiskPrediction.patient_id.in_(patient_ids),
+                    RiskPrediction.timestamp <= ref)
+            .subquery()
+        )
+        # Select only the latest (rn=1) per patient
+        rows = (
+            session.query(ranked.c.patient_id, ranked.c.risk_probability)
+            .filter(ranked.c.rn == 1)
+            .all()
+        )
+        for pid, prob in rows:
+            risk_30m_cache[pid] = prob
+        # Patients with no history get None (matches original behavior)
+        for pid in patient_ids:
+            if pid not in risk_30m_cache:
+                risk_30m_cache[pid] = None
     # Turnover transitions -> additive WebSocket events. The frontend store
     # handles patient.admitted / patient.discharged; alert.resolved keeps the
     # alert board honest for discharge-resolved alerts.
@@ -123,8 +164,12 @@ def run_pass(session: Session, hospital: VirtualHospital,
         if buffer is not None:
             buffer.add_risk(patient.id, now, evaluation["risk"],
                             evaluation["level"])
-        risk_prev = risk_service.risk_30m_ago(session, patient.id, now,
-                                              buffer=buffer)
+        # Stage 2: use batched cache for live mode; query for backfill mode
+        if buffer is None:
+            risk_prev = risk_30m_cache.get(patient.id)
+        else:
+            risk_prev = risk_service.risk_30m_ago(session, patient.id, now,
+                                                  buffer=buffer)
         trend = evaluation["risk"] - risk_prev if risk_prev is not None else 0.0
         if trend >= 8:
             trend_dir = "rapidly_rising"
