@@ -4,6 +4,7 @@ import { BellRing, Pause, Play, RotateCcw, Zap } from "lucide-react";
 import { useClinicalStore, sortPatients } from "../stores/clinicalStore";
 import { api, demoErrorMessage } from "../services/api";
 import { PipelineStrip } from "../components/PipelineStrip";
+import { selectShowcasePatient } from "../utils/demoPatient";
 import { GroupedPatientCards } from "../components/PatientCards";
 import { V1Badge } from "../components/V1Status";
 import { Button, RiskBadge, StatCell, TrendIndicator } from "../components/ui";
@@ -24,6 +25,9 @@ export default function CommandCenter() {
   const { resetting, resetProgress, runReset } = useResetFlow(setNotice);
 
   const list = useMemo(() => Object.values(patients), [patients]);
+  /** Demo deterioration target: highest-risk active patient, never a
+   *  hardcoded ID — turnover can discharge the backend's showcase patient. */
+  const showcase = useMemo(() => selectShowcasePatient(list), [list]);
   const counts = useMemo(() => {
     const c = { LOW: 0, MODERATE: 0, HIGH: 0, CRITICAL: 0 };
     list.forEach((p) => c[p.risk_level]++);
@@ -242,8 +246,9 @@ export default function CommandCenter() {
           <section className="panel border-clinical-500/25 p-4">
             <h2 className="font-display text-[14px] font-semibold text-fog-100">Event Demo</h2>
             <p className="mt-1 text-xs leading-relaxed text-fog-400">
-              Repeatable judging demo: watch P-1047 (ICU-07) deteriorate over the next
-              60–90 seconds as the engine reacts.
+              {showcase
+                ? `Repeatable judging demo: watch ${showcase.display_id} (${showcase.bed}) deteriorate over the next 60–90 seconds as the engine reacts.`
+                : "Repeatable judging demo: start the event demo to arm the showcase patient, then watch the engine react over 60–90 seconds."}
             </p>
             <div className="mt-3 grid grid-cols-2 gap-2">
               <Button variant="primary" disabled={busy || resetting}
@@ -259,8 +264,12 @@ export default function CommandCenter() {
                   <Play size={14} /> Resume
                 </Button>
               )}
-              <Button disabled={busy || resetting} onClick={() => control(() => api.deteriorate("P-1047"), "Deterioration triggered for P-1047.")}>
-                <Zap size={14} /> Deteriorate P-1047
+              <Button
+                disabled={busy || resetting || !showcase}
+                title={showcase ? `Trigger rapid deterioration for ${showcase.display_id}` : "No active patient to deteriorate"}
+                onClick={() => showcase && control(() => api.deteriorate(showcase.display_id), `Deterioration triggered for ${showcase.display_id}.`)}
+              >
+                <Zap size={14} /> Deteriorate {showcase?.display_id ?? "—"}
               </Button>
               <Button disabled={busy || resetting} onClick={() => runReset(() => api.simReset(), "Demo reset complete.")}>
                 <RotateCcw size={14} /> Reset Demo

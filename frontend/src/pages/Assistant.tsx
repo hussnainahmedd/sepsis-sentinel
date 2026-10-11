@@ -6,17 +6,30 @@ import { useAssistantStore } from "../stores/assistantStore";
 import {
   answerClinicalQuestion, type AssistantReply,
 } from "../services/assistant";
+import { selectShowcasePatient, isDeteriorating } from "../utils/demoPatient";
+import type { Patient } from "../types/contracts";
 import { RiskBadge } from "../components/ui";
 import { cn } from "../utils/cn";
 
-const SUGGESTIONS = [
-  "Who is critical right now?",
-  "ICU-07",
-  "Why is P-1047 deteriorating?",
-  "ICU round",
-  "Any new alerts?",
-  "Ward round",
-];
+/**
+ * Suggestion chips. The patient-specific chip is built from the live board:
+ * it names the current highest-risk patient, and says "deteriorating" only
+ * when that patient's own trend data supports it.
+ */
+function buildSuggestions(patients: Patient[]): string[] {
+  const base = ["Who is critical right now?"];
+  const top = selectShowcasePatient(patients);
+  if (top) {
+    base.push(top.bed);
+    base.push(
+      isDeteriorating(top)
+        ? `Why is ${top.display_id} deteriorating?`
+        : `Why is ${top.display_id} high risk?`,
+    );
+  }
+  base.push("ICU round", "Any new alerts?", "Ward round");
+  return base;
+}
 
 export default function Assistant() {
   const navigate = useNavigate();
@@ -138,7 +151,7 @@ export default function Assistant() {
           {/* suggestions + composer */}
           <div className="border-t border-line px-5 py-3">
             <div className="mb-3 flex flex-wrap gap-1.5">
-              {SUGGESTIONS.map((s) => (
+              {buildSuggestions(Object.values(patients)).map((s) => (
                 <button
                   key={s}
                   onClick={() => ask(s)}

@@ -1,6 +1,6 @@
 import { describe, expect, it, beforeEach, vi } from "vitest";
 import { fmtDelta, answerClinicalQuestion } from "./services/assistant";
-import { useAssistantStore, ASSISTANT_INTRO } from "./stores/assistantStore";
+import { useAssistantStore, assistantIntro } from "./stores/assistantStore";
 import type { Patient } from "./types/contracts";
 
 // Minimal sessionStorage for the node test environment.
@@ -78,7 +78,7 @@ describe("assistant chat store — persistence", () => {
     sessionStorage.clear();
     // Reset store to a fresh instance state
     useAssistantStore.setState({
-      messages: [{ role: "assistant", text: ASSISTANT_INTRO }],
+      messages: [{ role: "assistant", text: assistantIntro([]) }],
     });
   });
 
@@ -113,7 +113,7 @@ describe("assistant chat store — persistence", () => {
     clearMessages();
     const { messages } = useAssistantStore.getState();
     expect(messages).toHaveLength(1);
-    expect(messages[0].text).toBe(ASSISTANT_INTRO);
+    expect(messages[0].text).toBe(assistantIntro([]));
     const raw = sessionStorage.getItem("sepsis.assistant.chat.v1");
     expect(JSON.parse(raw!).some((m: { role: string }) => m.role === "user")).toBe(false);
   });

@@ -237,15 +237,23 @@ export function answerClinicalQuestion(
     };
   }
 
-  // fallback — still useful: top-risk snapshot + how to ask
+  // fallback — still useful: top-risk snapshot + how to ask.
+  // The example patient/bed come from the live board, never hardcoded.
   const top3 = byRisk(patients).slice(0, 3);
+  const example = top3[0];
+  const askHint = example
+    ? `I can answer from the live board — try a bed ("${example.bed}"), a patient ("${example.display_id}"), ` +
+      `a unit round ("${example.unit} patients"), "who is critical?" or "any new alerts?".\n`
+    : `I can answer from the live board — try a bed, a patient ID, ` +
+      `a unit round ("ICU patients"), "who is critical?" or "any new alerts?".\n`;
   return {
     text:
-      "I can answer from the live board — try a bed (\"ICU-07\"), a patient (\"P-1047\"), " +
-      "a unit round (\"ICU patients\"), \"who is critical?\" or \"any new alerts?\".\n" +
+      askHint +
       "Highest risk right now:\n" +
-      top3
-        .map((p) => `• ${p.bed} · ${p.display_id} — ${Math.round(p.risk)}% ${p.risk_level}`)
-        .join("\n"),
+      (top3.length > 0
+        ? top3
+            .map((p) => `• ${p.bed} · ${p.display_id} — ${Math.round(p.risk)}% ${p.risk_level}`)
+            .join("\n")
+        : "No patients on the board right now."),
   };
 }

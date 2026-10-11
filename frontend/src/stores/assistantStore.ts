@@ -1,4 +1,7 @@
 import { create } from "zustand";
+import type { Patient } from "../types/contracts";
+import { selectShowcasePatient } from "../utils/demoPatient";
+import { useClinicalStore } from "./clinicalStore";
 
 export interface ChatMessage {
   role: "user" | "assistant";
@@ -6,11 +9,32 @@ export interface ChatMessage {
   patientId?: string;
 }
 
-export const ASSISTANT_INTRO =
-  "I read the live board on every question — every bed, unit and alert. " +
-  "Ask me about a patient by bed (ICU-07), by ID (P-1047), or ask for a unit round, " +
-  "the critical list, or the latest alerts. Every number I give you comes from the " +
-  "current patient state, not from memory of an old reading.";
+/**
+ * Welcome message. The example bed/ID is drawn from the live board when
+ * patients are loaded — never a hardcoded ID that turnover may discharge.
+ * Falls back to generic phrasing when the board is empty.
+ */
+export function assistantIntro(patients: Patient[] = []): string {
+  const example = selectShowcasePatient(patients);
+  const askBy = example
+    ? `Ask me about a patient by bed (${example.bed}), by ID (${example.display_id}), or ask for a unit round, `
+    : `Ask me about a patient by bed or by patient ID, or ask for a unit round, `;
+  return (
+    "I read the live board on every question — every bed, unit and alert. " +
+    askBy +
+    "the critical list, or the latest alerts. Every number I give you comes from the " +
+    "current patient state, not from memory of an old reading."
+  );
+}
+
+/** Intro built from the current board state (empty board → generic text). */
+function freshIntro(): string {
+  try {
+    return assistantIntro(Object.values(useClinicalStore.getState().patients));
+  } catch {
+    return assistantIntro([]);
+  }
+}
 
 const STORAGE_KEY = "sepsis.assistant.chat.v1";
 const MAX_MESSAGES = 100;
@@ -21,7 +45,7 @@ const MAX_MESSAGES = 100;
 function loadMessages(): ChatMessage[] {
   try {
     const raw = sessionStorage.getItem(STORAGE_KEY);
-    if (!raw) return [{ role: "assistant", text: ASSISTANT_INTRO }];
+    if (!raw) return [{ role: "assistant", text: freshIntro() }];
     const parsed = JSON.parse(raw) as ChatMessage[];
     if (
       Array.isArray(parsed) &&
@@ -38,7 +62,7 @@ function loadMessages(): ChatMessage[] {
   } catch {
     /* corrupted storage → start fresh */
   }
-  return [{ role: "assistant", text: ASSISTANT_INTRO }];
+  return [{ role: "assistant", text: freshIntro() }];
 }
 
 function saveMessages(messages: ChatMessage[]): void {
@@ -68,7 +92,7 @@ export const useAssistantStore = create<AssistantState>((set) => ({
     }),
 
   clearMessages: () => {
-    const next: ChatMessage[] = [{ role: "assistant", text: ASSISTANT_INTRO }];
+    const next: ChatMessage[] = [{ role: "assistant", text: freshIntro() }];
     saveMessages(next);
     set({ messages: next });
   },

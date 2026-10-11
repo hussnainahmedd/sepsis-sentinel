@@ -29,6 +29,17 @@ export default function Research() {
         </p>
       </div>
 
+      <section className="panel border-clinical-500/25 p-4" aria-label="Research disclosure">
+        <p className="text-[12.5px] leading-relaxed text-fog-300">
+          <span className="font-semibold text-fog-100">Research prototype.</span>{" "}
+          Sepsis Sentinel runs against a simulated hospital — every patient, vital
+          sign and alert on this board is synthetic. It is not a medical device
+          and not for clinical use. Model behaviour described here reflects
+          research evaluation of a prototype, not prospective validation in a
+          real hospital.
+        </p>
+      </section>
+
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <section className="panel p-5">
           <div className="flex items-center gap-2">

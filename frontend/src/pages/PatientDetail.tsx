@@ -6,6 +6,7 @@ import { useClinicalStore } from "../stores/clinicalStore";
 import type { Observation, RiskPoint, TimelineEvent } from "../types/contracts";
 import { RiskTrajectoryChart, VitalChart } from "../components/charts";
 import { ExplainPanel } from "../components/ExplainPanel";
+import { DualRiskNote } from "../components/DualRiskNote";
 import { V1Panel } from "../components/V1Status";
 import { Button, EmptyState, RiskBadge, Skeleton, TrendIndicator } from "../components/ui";
 import { fmtAgo, fmtClock, fmtVital, RISK_META } from "../utils/format";
@@ -356,6 +357,7 @@ export default function PatientDetail() {
         </div>
 
         <div className="space-y-4">
+          <DualRiskNote />
           <V1Panel v1={patient.v1} />
           <ExplainPanel patient={patient} />
 

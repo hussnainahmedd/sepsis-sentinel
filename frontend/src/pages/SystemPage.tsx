@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { KeyRound, Pause, Play, RotateCcw, Zap } from "lucide-react";
 import { api, demoErrorMessage } from "../services/api";
 import {
   clearDemoToken, hasDemoToken, setDemoToken,
 } from "../services/demoToken";
 import { useClinicalStore } from "../stores/clinicalStore";
+import { selectShowcasePatient } from "../utils/demoPatient";
 import { useResetFlow } from "../hooks/useResetFlow";
 import type { SystemStatus } from "../types/contracts";
 import { Button, EmptyState, Skeleton } from "../components/ui";
@@ -67,6 +68,10 @@ function DemoAccessPanel() {
 export default function SystemPage() {
   const sim = useClinicalStore((s) => s.sim);
   const pollTick = useClinicalStore((s) => s.pollTick);
+  const patients = useClinicalStore((s) => s.patients);
+  /** Demo deterioration target: highest-risk active patient, never a
+   *  hardcoded ID — turnover can discharge the backend's showcase patient. */
+  const showcase = useMemo(() => selectShowcasePatient(Object.values(patients)), [patients]);
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
@@ -180,8 +185,12 @@ export default function SystemPage() {
                   <Play size={14} /> Resume
                 </Button>
               )}
-              <Button disabled={busy || resetting} onClick={() => control(() => api.deteriorate("P-1047"), "Deterioration triggered for P-1047.")}>
-                <Zap size={14} /> Deteriorate P-1047
+              <Button
+                disabled={busy || resetting || !showcase}
+                title={showcase ? `Trigger rapid deterioration for ${showcase.display_id}` : "No active patient to deteriorate"}
+                onClick={() => showcase && control(() => api.deteriorate(showcase.display_id), `Deterioration triggered for ${showcase.display_id}.`)}
+              >
+                <Zap size={14} /> Deteriorate {showcase?.display_id ?? "—"}
               </Button>
               <Button disabled={busy || resetting} onClick={() => runReset(() => api.simReset(), "Demo reset complete.")}>
                 <RotateCcw size={14} /> Reset Demo
