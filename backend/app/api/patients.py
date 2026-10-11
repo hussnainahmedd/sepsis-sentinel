@@ -27,7 +27,7 @@ def _get_patient(session: Session, display_id: str) -> Patient:
 
 @router.get("")
 def list_patients(session: Session = Depends(get_session)):
-    return snap.all_snapshots(session)
+    return snap.all_snapshots_batched(session)
 
 
 @router.get("/{display_id}")
