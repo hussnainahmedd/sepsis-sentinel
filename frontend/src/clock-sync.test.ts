@@ -66,9 +66,11 @@ describe("integration diagram — honest labelling", () => {
     expect(src).toContain("PLANNED");
     expect(src).toContain("NOT CONNECTED");
     expect(src).toContain("DEMO-RISK-v1");
-    expect(src).toContain("primary decision engine");
-    expect(src).toContain("parallel research");
-    expect(src).toContain("Virtual Hospital Simulator");
+    // Operational engine drives the live board (primary decision engine concept)
+    expect(src).toContain("drives the live board");
+    // V1 is independent research, not combined with operational scoring
+    expect(src).toContain("Independent — not combined");
+    expect(src).toContain("Virtual Hospital");
     // Must not claim real hospital data is connected
     expect(src.toLowerCase()).not.toContain("live hospital connection");
   });
