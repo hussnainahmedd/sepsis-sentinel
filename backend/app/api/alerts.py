@@ -27,7 +27,19 @@ def list_alerts(status: str | None = None, limit: int = 100,
     if status:
         q = q.filter(Alert.status == status.upper())
     rows = q.order_by(Alert.created_at.desc()).limit(limit).all()
-    return [_serialize(session, a) for a in rows]
+    if not rows:
+        return []
+    # Batch patient lookup: 1 query instead of N (was N+1).
+    patient_ids = {a.patient_id for a in rows if a.patient_id is not None}
+    patients = (
+        session.query(Patient).filter(Patient.id.in_(patient_ids)).all()
+        if patient_ids else []
+    )
+    by_id = {p.id: p for p in patients}
+    return [
+        serialize_alert(a, by_id.get(a.patient_id))
+        for a in rows
+    ]
 
 
 @router.get("/{alert_id}")
