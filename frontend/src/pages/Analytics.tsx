@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../services/api";
 import { useClinicalStore } from "../stores/clinicalStore";
@@ -12,28 +12,71 @@ export default function Analytics() {
   const connected = useClinicalStore((s) => s.connected);
   const navigate = useNavigate();
   const [data, setData] = useState<AnalyticsData | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [retryKey, setRetryKey] = useState(0);
+
+  const load = useCallback(async (signal: AbortSignal) => {
+    try {
+      const d = await api.analytics(signal);
+      if (!signal.aborted) {
+        setData(d);
+        setError(null);
+      }
+    } catch (e) {
+      if (signal.aborted) return;
+      setError(e instanceof Error ? e.message : "Failed to load analytics.");
+    }
+  }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    api.analytics().then((d) => !cancelled && setData(d)).catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [pollTick]);
+    const ctrl = new AbortController();
+    setError(null);
+    load(ctrl.signal);
+    return () => ctrl.abort();
+  }, [pollTick, retryKey, load]);
 
   // While the socket is live, refresh on a gentle cadence too.
   useEffect(() => {
     if (!connected) return;
     const t = window.setInterval(() => {
-      api.analytics().then(setData).catch(() => {});
-    }, 10000);
+      const ctrl = new AbortController();
+      load(ctrl.signal);
+      // Let the in-flight request finish; do not abort on unmount churn.
+      setTimeout(() => ctrl.abort(), 60000);
+    }, 30000);
     return () => window.clearInterval(t);
-  }, [connected]);
+  }, [connected, load]);
+
+  if (error && !data) {
+    return (
+      <div className="space-y-4">
+        <div>
+          <h1 className="font-display text-[22px] font-bold tracking-tight text-fog-100">Analytics</h1>
+          <p className="text-[13px] text-fog-400">
+            Operational view computed from the live backend state — nothing here is sampled or staged.
+          </p>
+        </div>
+        <div className="panel p-6 text-center">
+          <p className="text-[14px] font-medium text-fog-200">Couldn&apos;t load analytics</p>
+          <p className="mt-1 text-[13px] text-fog-500">{error}</p>
+          <button
+            onClick={() => setRetryKey((k) => k + 1)}
+            className="mt-4 rounded-lg bg-emerald-600 px-4 py-2 text-[13px] font-medium text-white hover:bg-emerald-500"
+          >
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (!data) {
     return (
-      <div className="space-y-4">
+      <div className="space-y-4" role="status" aria-label="Loading analytics">
         <Skeleton className="h-8 w-48" />
+        <p className="text-[13px] text-fog-500">
+          Computing operational analytics from live backend state…
+        </p>
         <div className="grid gap-4 lg:grid-cols-2">
           <Skeleton className="h-[260px]" />
           <Skeleton className="h-[260px]" />

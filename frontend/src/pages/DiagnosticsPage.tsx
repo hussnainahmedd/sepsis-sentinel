@@ -70,6 +70,7 @@ export default function DiagnosticsPage() {
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [healthError, setHealthError] = useState(false);
   const [passes, setPasses] = useState<PerfPassMetrics[]>([]);
+  const [wsConnected, setWsConnected] = useState<boolean | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -82,9 +83,13 @@ export default function DiagnosticsPage() {
       if (typeof m?.pass_ms !== "number") return;
       setPasses((prev) => [...prev.slice(-19), m]);
     });
+    const offStatus = clinicalSocket.onStatus((c) => {
+      if (!cancelled) setWsConnected(c);
+    });
     return () => {
       cancelled = true;
       off();
+      offStatus();
     };
   }, []);
 
@@ -166,10 +171,22 @@ export default function DiagnosticsPage() {
               )}
             </h2>
             {!latest ? (
-              <EmptyState
-                title="Waiting for the next clinical pass"
-                detail="Pass metrics arrive over the live event stream about once per pass."
-              />
+              wsConnected === false ? (
+                <EmptyState
+                  title="Live stream disconnected"
+                  detail="The diagnostics feed lost its connection. It will resume automatically when the stream reconnects."
+                />
+              ) : wsConnected === null ? (
+                <EmptyState
+                  title="Connecting to live diagnostics"
+                  detail="Establishing the live event stream…"
+                />
+              ) : (
+                <EmptyState
+                  title="Connected — waiting for the next clinical pass"
+                  detail="Pass metrics arrive over the live event stream about once per pass."
+                />
+              )
             ) : (
               <>
                 <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -210,10 +227,17 @@ export default function DiagnosticsPage() {
               </span>
             </h2>
             {agg.n === 0 ? (
-              <EmptyState
-                title="No passes observed yet"
-                detail="Aggregates build as perf.update events arrive."
-              />
+              wsConnected === false ? (
+                <EmptyState
+                  title="No passes observed yet"
+                  detail="The stream is disconnected — aggregates will build once it reconnects."
+                />
+              ) : (
+                <EmptyState
+                  title="No passes observed yet"
+                  detail="Aggregates build as perf.update events arrive."
+                />
+              )
             ) : (
               <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
                 <Stat label="Mean" value={fmt(agg.mean)} />

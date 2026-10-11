@@ -117,7 +117,7 @@ export const api = {
       method: "POST", body: JSON.stringify({ actor }),
     }),
   summary: () => req<DashboardSummary>("/api/v1/dashboard/summary"),
-  analytics: () => req<Analytics>("/api/v1/analytics"),
+  analytics: (signal?: AbortSignal) => req<Analytics>("/api/v1/analytics", { signal }),
   systemStatus: () => req<SystemStatus>("/api/v1/system/status"),
   /** Phase 4 Stage 3A: backend health incl. perf_diagnostics flag. */
   health: () => req<HealthStatus>("/api/v1/health"),
