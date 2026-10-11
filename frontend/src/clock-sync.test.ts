@@ -67,7 +67,7 @@ describe("integration diagram — honest labelling", () => {
     expect(src).toContain("NOT CONNECTED");
     expect(src).toContain("DEMO-RISK-v1");
     // Operational engine drives the live board (primary decision engine concept)
-    expect(src).toContain("drives the live board");
+    expect(src).toContain("Triage score (0–100)");
     // V1 is independent research, not combined with operational scoring
     expect(src).toContain("Independent — not combined");
     expect(src).toContain("Virtual Hospital");

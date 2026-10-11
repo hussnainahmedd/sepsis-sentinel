@@ -56,7 +56,7 @@ export default function Integration() {
           <Workflow size={16} className="text-clinical-400" />
           <h2 className="font-display text-[15px] font-semibold text-fog-100">System Architecture</h2>
         </div>
-        <div className="mt-4 overflow-x-auto">
+        <div className="mt-4">
           <ArchitectureDiagram />
         </div>
         <p className="mt-4 text-xs leading-relaxed text-fog-500">
