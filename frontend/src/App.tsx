@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { api } from "./services/api";
 import { clinicalSocket } from "./services/socket";
 import { createSimPoller } from "./services/simClock";
@@ -42,8 +42,12 @@ function useBootstrap() {
         setAlerts(alerts);
         setSim(sim);
         setLoaded();
-      } catch {
-        if (!cancelled) setLoaded("Backend unreachable — start the FastAPI server, then retry.");
+      } catch (err) {
+        if (cancelled) return;
+        const msg = err instanceof Error && err.name === "ApiTimeoutError"
+          ? "Backend is taking too long to respond (timeout). The server may be starting up or overloaded — retry in a moment."
+          : "Backend unreachable — start the FastAPI server, then retry.";
+        setLoaded(msg);
       }
     })();
 
@@ -120,20 +124,34 @@ function BootScreen() {
 }
 
 export default function App() {
+  return (
+    <BrowserRouter>
+      <AppShell />
+    </BrowserRouter>
+  );
+}
+
+function AppShell() {
   useBootstrap();
   const loaded = useClinicalStore((s) => s.loaded);
   const loadError = useClinicalStore((s) => s.loadError);
+  const location = useLocation();
+  // Diagnostics needs no patient/alert/sim bootstrap — it only uses the
+  // WebSocket perf stream. Let it render immediately to avoid blocking
+  // on slow snapshot queries.
+  const isDiagnostics = location.pathname === "/diagnostics";
+  const ready = loaded || isDiagnostics;
 
   return (
-    <BrowserRouter>
-      <div className="flex min-h-screen">
-        <Sidebar />
-        <div className="min-w-0 flex-1">
-          <Topbar />
-          <MobileNav />
-          {!loaded ? (
-            <BootScreen />
-          ) : loadError ? (
+    <>
+    <div className="flex min-h-screen">
+      <Sidebar />
+      <div className="min-w-0 flex-1">
+        <Topbar />
+        <MobileNav />
+        {!ready ? (
+          <BootScreen />
+        ) : loadError && !isDiagnostics ? (
             <div className="mx-auto max-w-lg px-6 py-20 text-center">
               <p className="font-display text-lg font-semibold text-fog-100">
                 Connection lost — live data connection interrupted
@@ -171,9 +189,9 @@ export default function App() {
               </footer>
             </main>
           )}
-        </div>
       </div>
-      <CriticalAlertModal />
-    </BrowserRouter>
+    </div>
+    <CriticalAlertModal />
+    </>
   );
 }

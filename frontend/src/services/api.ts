@@ -6,13 +6,53 @@ import { getDemoToken } from "./demoToken";
 
 const BASE = import.meta.env.VITE_API_URL ?? "";
 
+const REQUEST_TIMEOUT_MS = 45000; // generous for Render cold starts
+
+export class ApiTimeoutError extends Error {
+  constructor(path: string) {
+    super(`Request timed out: ${path}`);
+    this.name = "ApiTimeoutError";
+  }
+}
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
-    headers: { "Content-Type": "application/json" },
-    ...init,
-  });
-  if (!res.ok) throw new Error(`API ${res.status}: ${path}`);
-  return res.json() as Promise<T>;
+  // Preserve caller-provided signal; add timeout via AbortController.
+  const controller = new AbortController();
+  const callerSignal = init?.signal;
+  let timeoutId: number | undefined;
+  let onCallerAbort: (() => void) | undefined;
+
+  if (callerSignal) {
+    if (callerSignal.aborted) controller.abort(callerSignal.reason);
+    else {
+      onCallerAbort = () => controller.abort(callerSignal.reason);
+      callerSignal.addEventListener("abort", onCallerAbort);
+    }
+  }
+  timeoutId = globalThis.setTimeout(() => controller.abort(new ApiTimeoutError(path)), REQUEST_TIMEOUT_MS);
+
+  try {
+    const res = await fetch(`${BASE}${path}`, {
+      headers: { "Content-Type": "application/json" },
+      ...init,
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error(`API ${res.status}: ${path}`);
+    return res.json() as Promise<T>;
+  } catch (err) {
+    // Distinguish timeout from user cancellation and network failures.
+    if (err instanceof ApiTimeoutError) throw err;
+    if (err instanceof DOMException && err.name === "AbortError") {
+      // If the caller aborted, preserve their reason; otherwise it's our timeout.
+      const reason = (controller.signal as AbortSignal).reason;
+      if (reason instanceof ApiTimeoutError) throw reason;
+      throw err; // user cancellation — let callers handle silently
+    }
+    throw err;
+  } finally {
+    if (timeoutId !== undefined) globalThis.clearTimeout(timeoutId);
+    if (callerSignal && onCallerAbort) callerSignal.removeEventListener("abort", onCallerAbort);
+  }
 }
 
 /** Error taxonomy for protected demo-control requests. Callers map these
