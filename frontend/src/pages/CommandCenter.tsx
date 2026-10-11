@@ -7,7 +7,7 @@ import { PipelineStrip } from "../components/PipelineStrip";
 import { GroupedPatientCards } from "../components/PatientCards";
 import { V1Badge } from "../components/V1Status";
 import { Button, RiskBadge, StatCell, TrendIndicator } from "../components/ui";
-import { fmtAgo, fmtCalibrated, RISK_META, v1StateOf } from "../utils/format";
+import { fmtAgo, fmtCalibrated, alertLabel, RISK_META, v1StateOf } from "../utils/format";
 import { cn } from "../utils/cn";
 import { useResetFlow } from "../hooks/useResetFlow";
 
@@ -224,7 +224,7 @@ export default function CommandCenter() {
                       style={{ color: RISK_META[a.severity].color }} />
                     <span className="min-w-0">
                       <span className="block truncate text-[13px] text-fog-100">
-                        {a.patient_id} · {a.bed} — {a.trigger_reason}
+                        {a.patient_id} · {a.bed} — {alertLabel(a.trigger_reason)}
                       </span>
                       <span className="block text-[11px] text-fog-500">
                         {fmtAgo(a.created_at, sim?.sim_time ?? null)} · {a.status}

@@ -7,7 +7,7 @@ import { useClinicalStore } from "../stores/clinicalStore";
 import type { AlertStatus, ClinicalAlert } from "../types/contracts";
 import { Button, EmptyState, RiskBadge } from "../components/ui";
 import { V1AlertHeader } from "../components/V1Status";
-import { fmtAgo, fmtCalibrated, fmtClock, isV1Alert, RECOMMENDED_ACTION, RISK_META } from "../utils/format";
+import { fmtAgo, fmtCalibrated, fmtClock, isV1Alert, alertLabel, alertSeveritySource, RECOMMENDED_ACTION, RISK_META } from "../utils/format";
 import { cn } from "../utils/cn";
 
 const TABS: Array<"ALL" | AlertStatus> = ["ALL", "NEW", "ACKNOWLEDGED", "ESCALATED", "RESOLVED"];
@@ -69,7 +69,7 @@ export default function Alerts() {
                           V1
                         </span>
                       )}
-                      {a.patient_id} · {a.bed} · {a.unit} — {a.trigger_reason}
+                      {a.patient_id} · {a.bed} · {a.unit} — {alertLabel(a.trigger_reason)}
                     </span>
                     <span className="block text-xs text-fog-500">
                       {fmtClock(a.created_at)} · {fmtAgo(a.created_at, simTime)} ·{" "}
@@ -162,7 +162,8 @@ function AlertDrawer({
           ) : (
             <div>
               <p className="text-[11px] font-semibold uppercase tracking-wider text-fog-500">Trigger</p>
-              <p className="mt-1 text-[13.5px] text-fog-100">{alert.trigger_reason}</p>
+              <p className="mt-1 text-[13.5px] text-fog-100">{alertLabel(alert.trigger_reason)}</p>
+              <p className="mt-1 text-[12px] leading-relaxed text-fog-500">{alertSeveritySource(alert)}</p>
               <p className="tnum mt-1 text-[13px] text-fog-400">
                 Risk {Math.round(alert.previous_risk)}% → {Math.round(alert.risk_probability)}%
               </p>

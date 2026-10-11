@@ -116,6 +116,37 @@ export function isV1Alert(alert: Pick<ClinicalAlert, "trigger_reason">): boolean
   return alert.trigger_reason.startsWith("V1_PERSISTENT_RISK");
 }
 
+/** Human-readable alert labels. Raw trigger codes stay in API data;
+ *  UI displays these labels. Unknown codes fall back to the raw reason. */
+const ALERT_LABELS: Array<[RegExp, string]> = [
+  [/^V1_PERSISTENT_RISK/, "Persistent elevated risk (research model)"],
+  [/^V1_ELEVATED_RISK/, "Elevated risk (research model)"],
+  [/^RISK_SPIKE/, "Rapid operational risk increase"],
+  [/^HIGH_RISK/, "High operational risk"],
+  [/^DETERIORATION/, "Patient deterioration"],
+];
+
+export function alertLabel(triggerReason: string): string {
+  for (const [pattern, label] of ALERT_LABELS) {
+    if (pattern.test(triggerReason)) {
+      // Preserve numeric details after the code prefix (e.g. "+16 points in 30m")
+      const detail = triggerReason.replace(pattern, "").replace(/^[:\s]+/, "").trim();
+      return detail ? `${label} — ${detail}` : label;
+    }
+  }
+  return triggerReason; // safe fallback: show raw reason
+}
+
+/** Explains where an alert's severity comes from. */
+export function alertSeveritySource(alert: Pick<ClinicalAlert, "trigger_reason" | "severity">): string {
+  if (isV1Alert(alert)) {
+    return "Severity from V1 persistence policy (2 consecutive hourly assessments above threshold). " +
+      "The V1 calibrated probability is a research estimate, not the severity driver.";
+  }
+  return "Severity from DEMO-RISK-v1 operational score. " +
+    "Independent of the V1 research model.";
+}
+
 export const V1_PROTOTYPE_NOTE = "Research Prototype — Not for Clinical Use";
 
 export const V1_POLICY_WHY =

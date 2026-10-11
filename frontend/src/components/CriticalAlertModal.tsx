@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { AlertTriangle, CheckCircle2, X } from "lucide-react";
 import { api, demoErrorMessage } from "../services/api";
 import { useClinicalStore } from "../stores/clinicalStore";
-import { fmtAgo, fmtVital, RECOMMENDED_ACTION } from "../utils/format";
+import { fmtAgo, fmtVital, alertLabel, RECOMMENDED_ACTION } from "../utils/format";
 import { useAnimatedNumber } from "./ui";
 
 /** Full-screen critical deterioration alert — appears once per alert,
@@ -91,7 +91,7 @@ export function CriticalAlertModal() {
                     CRITICAL DETERIORATION ALERT
                   </h2>
                   <p className="text-xs text-fog-400">
-                    Generated {fmtAgo(alert.created_at, simTime)} · {alert.trigger_reason}
+                    Generated {fmtAgo(alert.created_at, simTime)} · {alertLabel(alert.trigger_reason)}
                   </p>
                 </div>
               </div>
