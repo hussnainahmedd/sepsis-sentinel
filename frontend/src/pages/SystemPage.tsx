@@ -151,9 +151,13 @@ export default function SystemPage() {
               <dd className="text-right font-medium text-fog-100">{sim?.status ?? "—"}</dd>
               <dt className="text-fog-500">Mode</dt>
               <dd className="text-right font-medium text-fog-100">{sim?.mode ?? "—"}</dd>
-              <dt className="text-fog-500">Clinical speed</dt>
+              <dt className="text-fog-500">Configured simulation speed</dt>
               <dd className="tnum text-right font-medium text-fog-100">
-                {sim ? `${sim.speed_multiplier * 60}× real time` : "—"}
+                {sim ? `${sim.speed_multiplier * 60}×` : "—"}
+              </dd>
+              <dt className="text-fog-500">Throughput note</dt>
+              <dd className="text-right text-[12px] leading-relaxed text-fog-400">
+                Configured rate — actual pace varies with pass processing time and hosting conditions
               </dd>
               <dt className="text-fog-500">Simulated clock</dt>
               <dd className="tnum text-right font-medium text-fog-100">{fmtClock(sim?.sim_time, true)}</dd>

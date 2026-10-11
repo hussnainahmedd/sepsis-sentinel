@@ -174,6 +174,7 @@ function AppShell() {
                 <Route path="/assistant" element={<Assistant />} />
                 <Route path="/analytics" element={<Analytics />} />
                 <Route path="/integration" element={<Integration />} />
+                <Route path="/integrations" element={<Navigate to="/integration" replace />} />
                 <Route path="/research" element={<Research />} />
                 <Route path="/system" element={<SystemPage />} />
                 <Route path="/diagnostics" element={<DiagnosticsPage />} />
