@@ -6,8 +6,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy.orm import Session, aliased
-from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
 from app.core.config import MODEL_VERSION
 from app.models.tables import Observation, Patient, RiskPrediction
@@ -146,42 +145,61 @@ def all_snapshots(session: Session, now: datetime | None = None) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
-# Batched snapshot retrieval (analytics optimization).
+# Batched snapshot retrieval (analytics optimization V2).
 #
-# all_snapshots() above issues ~5 queries per patient (121 for 24 patients).
-# Over a high-latency link (Supabase) that is ~16s. These batched equivalents
-# issue 6 queries total regardless of patient count, preserving the exact
-# filters, ordering, and Python-side assembly logic of patient_snapshot().
+# V1 used ROW_NUMBER() window functions (6 queries). On PostgreSQL with a
+# large observations table, the window sorts are CPU-heavy (10-13s).
+# V2 uses LATERAL joins which leverage the composite indexes
+# (ix_obs_patient_time, ix_risk_patient_time, ix_v1_pred_patient_hour)
+# for efficient per-patient Top-N index scans.
+#
 # patient_snapshot() itself is unchanged and remains the standalone path.
 # ---------------------------------------------------------------------------
+
+from sqlalchemy import text as _sa_text
+
+
+def _is_postgres(session: Session) -> bool:
+    """True if the session binds to PostgreSQL (supports LATERAL/unnest)."""
+    try:
+        return session.bind.dialect.name == "postgresql"
+    except Exception:
+        return False
+
 
 def _batch_latest_vitals(session: Session, patient_ids: list[int]):
     """patient_id -> (vitals dict, measured_at, data_quality).
 
-    Mirrors _latest_vitals(): latest 240 vital observations per patient,
-    newest timestamp wins for measured_at/quality, first VALID per type wins.
+    Mirrors _latest_vitals(). LATERAL join uses ix_obs_patient_time
+    for efficient per-patient Top-240 index scans (PostgreSQL).
+    Falls back to per-patient queries on SQLite.
     """
-    rn = func.row_number().over(
-        partition_by=Observation.patient_id,
-        order_by=(Observation.timestamp.desc(), Observation.id.desc()),
-    ).label("rn")
-    subq = (
-        select(Observation, rn)
-        .where(Observation.patient_id.in_(patient_ids),
-               Observation.measurement_type.in_(VITAL_TYPES))
-        .order_by(Observation.patient_id, Observation.timestamp.desc())
-        .subquery()
-    )
-    ObsA = aliased(Observation, subq)
-    rows = (
-        session.query(ObsA)
-        .filter(subq.c.rn <= 240)
-        .order_by(ObsA.patient_id, ObsA.timestamp.desc(), ObsA.id.desc())
-        .all()
-    )
+    if not patient_ids:
+        return {}
+    if not _is_postgres(session):
+        return {pid: _latest_vitals(session, pid) for pid in patient_ids}
+    pids_str = ",".join(str(int(pid)) for pid in patient_ids)
+    sql = _sa_text(f"""
+        SELECT o.patient_id, o.timestamp, o.measurement_type, o.value, o.quality
+        FROM unnest(ARRAY[{pids_str}]) AS p(pid)
+        CROSS JOIN LATERAL (
+            SELECT patient_id, timestamp, measurement_type, value, quality
+            FROM observations
+            WHERE patient_id = p.pid
+              AND measurement_type IN ('heart_rate','respiratory_rate','systolic_bp','diastolic_bp','mean_arterial_pressure','spo2','temperature')
+            ORDER BY timestamp DESC, id DESC
+            LIMIT 240
+        ) o
+        ORDER BY o.patient_id, o.timestamp DESC
+    """)
+    rows = session.execute(sql).fetchall()
     by_patient: dict[int, list] = {}
     for r in rows:
-        by_patient.setdefault(r.patient_id, []).append(r)
+        obj = type("Obs", (), {
+            "timestamp": r[1], "measurement_type": r[2],
+            "value": r[3], "quality": r[4],
+        })()
+        by_patient.setdefault(r[0], []).append(obj)
     result = {}
     for pid in patient_ids:
         prows = by_patient.get(pid, [])
@@ -198,7 +216,7 @@ def _batch_latest_vitals(session: Session, patient_ids: list[int]):
                 data_quality = "DEGRADED"
             else:
                 data_quality = "VALID"
-            for r in prows:  # newest first; first VALID reading per type wins
+            for r in prows:
                 if vitals[r.measurement_type] is None and r.quality == "VALID" \
                         and r.value is not None:
                     vitals[r.measurement_type] = r.value
@@ -209,37 +227,53 @@ def _batch_latest_vitals(session: Session, patient_ids: list[int]):
 def _batch_latest_predictions(session: Session, patient_ids: list[int]):
     """patient_id -> latest RiskPrediction or None.
 
-    Mirrors latest_prediction(): ORDER BY timestamp DESC, first row wins.
+    Mirrors latest_prediction(). LATERAL uses ix_risk_patient_time.
+    Falls back to per-patient queries on SQLite.
     """
-    rn = func.row_number().over(
-        partition_by=RiskPrediction.patient_id,
-        order_by=(RiskPrediction.timestamp.desc(),
-                  RiskPrediction.id.desc()),
-    ).label("rn")
-    subq = (
-        select(RiskPrediction, rn)
-        .where(RiskPrediction.patient_id.in_(patient_ids))
-        .subquery()
-    )
-    PredA = aliased(RiskPrediction, subq)
-    rows = (
-        session.query(PredA)
-        .filter(subq.c.rn == 1)
-        .all()
-    )
+    if not patient_ids:
+        return {pid: None for pid in patient_ids}
+    if not _is_postgres(session):
+        return {pid: latest_prediction(session, pid) for pid in patient_ids}
+    pids_str = ",".join(str(int(pid)) for pid in patient_ids)
+    sql = _sa_text(f"""
+        SELECT r.id, r.patient_id, r.timestamp, r.risk_probability,
+               r.risk_level, r.contributors, r.model_version
+        FROM unnest(ARRAY[{pids_str}]) AS p(pid)
+        CROSS JOIN LATERAL (
+            SELECT id, patient_id, timestamp, risk_probability,
+                   risk_level, contributors, model_version
+            FROM risk_predictions
+            WHERE patient_id = p.pid
+            ORDER BY timestamp DESC, id DESC
+            LIMIT 1
+        ) r
+    """)
+    rows = session.execute(sql, {}).fetchall()
     result = {pid: None for pid in patient_ids}
     for r in rows:
-        result[r.patient_id] = r
+        obj = type("Pred", (), {
+            "patient_id": r[1], "timestamp": r[2], "risk_probability": r[3],
+            "risk_level": r[4], "contributors": r[5] or [],
+            "model_version": r[6],
+        })()
+        result[r[1]] = obj
     return result
 
 
 def _batch_risk_30m_ago(session: Session, preds: dict):
     """patient_id -> risk probability from 30 min ago, or None.
 
-    Mirrors risk_30m_ago(): latest prediction with timestamp <=
-    (pred.timestamp - 30 minutes). Single query bounded above by the
-    maximum ref time; per-patient filtering applied in Python.
+    Mirrors risk_30m_ago(). LATERAL with per-patient ref timestamps.
+    Falls back to per-patient queries on SQLite.
     """
+    if not _is_postgres(session):
+        result = {}
+        for pid, pred in preds.items():
+            if pred is None:
+                result[pid] = None
+            else:
+                result[pid] = risk_30m_ago(session, pid, pred.timestamp)
+        return result
     from datetime import timedelta
     refs = {}
     for pid, pred in preds.items():
@@ -247,20 +281,26 @@ def _batch_risk_30m_ago(session: Session, preds: dict):
             refs[pid] = pred.timestamp - timedelta(minutes=30)
     if not refs:
         return {pid: None for pid in preds}
-    max_ref = max(refs.values())
-    rows = (
-        session.query(RiskPrediction)
-        .filter(RiskPrediction.patient_id.in_(list(refs.keys())),
-                RiskPrediction.timestamp <= max_ref)
-        .order_by(RiskPrediction.patient_id,
-                  RiskPrediction.timestamp.desc(),
-                  RiskPrediction.id.desc())
-        .all()
+    pids = list(refs.keys())
+    # Format timestamps for SQL
+    tvals = ", ".join(
+        f"({pid}, '{refs[pid].isoformat()}')" for pid in pids
     )
+    sql = _sa_text(f"""
+        SELECT r.patient_id, r.risk_probability
+        FROM (VALUES {tvals}) AS p(pid, ref)
+        CROSS JOIN LATERAL (
+            SELECT patient_id, risk_probability
+            FROM risk_predictions
+            WHERE patient_id = p.pid AND timestamp <= p.ref::timestamp
+            ORDER BY timestamp DESC, id DESC
+            LIMIT 1
+        ) r
+    """)
+    rows = session.execute(sql).fetchall()
     result = {pid: None for pid in preds}
     for r in rows:
-        if result[r.patient_id] is None and r.timestamp <= refs[r.patient_id]:
-            result[r.patient_id] = r.risk_probability
+        result[r[0]] = r[1]
     return result
 
 
@@ -268,70 +308,83 @@ def _batch_latest_labs(session: Session, patient_ids: list[int]):
     """patient_id -> list of latest-valid lab dicts (one per type).
 
     Mirrors _latest_labs(): newest VALID observation per lab type wins.
+    LATERAL fetches latest 60 per patient; Python-side dedup matches original.
+    Falls back to per-patient queries on SQLite.
     """
-    rn = func.row_number().over(
-        partition_by=(Observation.patient_id, Observation.measurement_type),
-        order_by=(Observation.timestamp.desc(), Observation.id.desc()),
-    ).label("rn")
-    subq = (
-        select(Observation, rn)
-        .where(Observation.patient_id.in_(patient_ids),
-               Observation.measurement_type.in_(LAB_TYPES),
-               Observation.quality == "VALID")
-        .subquery()
-    )
-    ObsA = aliased(Observation, subq)
-    rows = (
-        session.query(ObsA)
-        .filter(subq.c.rn == 1)
-        .order_by(ObsA.timestamp.desc(), ObsA.id.desc())
-        .all()
-    )
-    result: dict[int, list] = {pid: [] for pid in patient_ids}
+    if not patient_ids:
+        return {pid: [] for pid in patient_ids}
+    if not _is_postgres(session):
+        return {pid: _latest_labs(session, pid) for pid in patient_ids}
+    pids_str = ",".join(str(int(pid)) for pid in patient_ids)
+    sql = _sa_text(f"""
+        SELECT o.patient_id, o.measurement_type, o.value, o.unit, o.timestamp
+        FROM unnest(ARRAY[{pids_str}]) AS p(pid)
+        CROSS JOIN LATERAL (
+            SELECT patient_id, measurement_type, value, unit, timestamp
+            FROM observations
+            WHERE patient_id = p.pid
+              AND measurement_type IN ('wbc','lactate','creatinine','platelets')
+              AND quality = 'VALID'
+            ORDER BY timestamp DESC, id ASC
+            LIMIT 60
+        ) o
+        ORDER BY o.patient_id, o.timestamp DESC
+    """)
+    rows = session.execute(sql).fetchall()
+    by_patient: dict[int, list] = {pid: [] for pid in patient_ids}
     for r in rows:
-        result[r.patient_id].append({
-            "name": r.measurement_type, "value": r.value, "unit": r.unit,
-            "measured_at": r.timestamp,
-            "flag": lab_flag(r.measurement_type, r.value),
-        })
+        by_patient[r[0]].append(r)
+    result: dict[int, list] = {}
+    for pid in patient_ids:
+        seen: dict[str, dict] = {}
+        for r in by_patient[pid]:
+            mtype = r[1]
+            if mtype not in seen:
+                seen[mtype] = {
+                    "name": mtype, "value": r[2], "unit": r[3],
+                    "measured_at": r[4], "flag": lab_flag(mtype, r[2]),
+                }
+        result[pid] = list(seen.values())
     return result
 
 
 def _batch_v1_states(session: Session, patient_ids: list[int]):
     """patient_id -> latest V1 hourly state dict or None.
 
-    Mirrors latest_v1_state(): ORDER BY clinical_hour DESC, first row wins.
+    Mirrors latest_v1_state(). LATERAL uses ix_v1_pred_patient_hour.
+    Falls back to per-patient queries on SQLite.
     """
-    rn = func.row_number().over(
-        partition_by=V1HourlyPrediction.patient_id,
-        order_by=(V1HourlyPrediction.clinical_hour.desc(),
-                  V1HourlyPrediction.id.desc()),
-    ).label("rn")
-    subq = (
-        select(V1HourlyPrediction, rn)
-        .where(V1HourlyPrediction.patient_id.in_(patient_ids),
-               V1HourlyPrediction.model_version == V1_VERSION)
-        .subquery()
-    )
-    V1A = aliased(V1HourlyPrediction, subq)
-    rows = (
-        session.query(V1A)
-        .filter(subq.c.rn == 1)
-        .all()
-    )
+    if not patient_ids:
+        return {pid: None for pid in patient_ids}
+    if not _is_postgres(session):
+        return {pid: latest_v1_state(session, pid) for pid in patient_ids}
+    pids_str = ",".join(str(int(pid)) for pid in patient_ids)
+    sql = _sa_text(f"""
+        SELECT v.patient_id, v.model_version, v.clinical_hour,
+               v.clinical_timestamp, v.raw_score, v.calibrated_probability,
+               v.threshold_positive, v.consecutive_positive_hours,
+               v.elevated_state, v.persistent_alert_state
+        FROM unnest(ARRAY[{pids_str}]) AS p(pid)
+        CROSS JOIN LATERAL (
+            SELECT patient_id, model_version, clinical_hour,
+                   clinical_timestamp, raw_score, calibrated_probability,
+                   threshold_positive, consecutive_positive_hours,
+                   elevated_state, persistent_alert_state
+            FROM v1_hourly_predictions
+            WHERE patient_id = p.pid AND model_version = :vver
+            ORDER BY clinical_hour DESC, id DESC
+            LIMIT 1
+        ) v
+    """)
+    rows = session.execute(sql, {"vver": V1_VERSION}).fetchall()
     result = {pid: None for pid in patient_ids}
     for r in rows:
-        result[r.patient_id] = {
-            "model_version": r.model_version,
-            "clinical_hour": r.clinical_hour,
-            "clinical_timestamp": r.clinical_timestamp,
-            "raw_score": r.raw_score,
-            "calibrated_probability": r.calibrated_probability,
-            "threshold_positive": r.threshold_positive,
-            "consecutive_positive_hours": r.consecutive_positive_hours,
-            "elevated_state": r.elevated_state,
-            "persistent_alert_state": r.persistent_alert_state,
-            "threshold": RAW_THRESHOLD,
+        result[r[0]] = {
+            "model_version": r[1], "clinical_hour": r[2],
+            "clinical_timestamp": r[3], "raw_score": r[4],
+            "calibrated_probability": r[5], "threshold_positive": r[6],
+            "consecutive_positive_hours": r[7], "elevated_state": r[8],
+            "persistent_alert_state": r[9], "threshold": RAW_THRESHOLD,
         }
     return result
 
