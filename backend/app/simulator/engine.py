@@ -797,8 +797,15 @@ class VirtualHospital:
         if sim is None:
             return False
         sim.scenario = "rapid_deterioration"
-        sim.duration_min = 90.0
-        sim.scenario_elapsed = sim.last_progress * 90.0  # continue from current state
+        # EVENT_DEMO acceleration: 30-min deterioration for demo purposes.
+        # STANDARD mode preserves the 90-min clinical realism duration.
+        # This is a SIMULATED TEST ACTION — in real deployment, deterioration
+        # pace is determined by actual patient physiology, not configuration.
+        if self.mode == "EVENT_DEMO":
+            sim.duration_min = 30.0
+        else:
+            sim.duration_min = 90.0
+        sim.scenario_elapsed = sim.last_progress * sim.duration_min  # continue from current state
         return True
 
 
