@@ -76,7 +76,8 @@ def sim_status_payload() -> dict:
     return {
         "status": hospital.status,
         "mode": hospital.mode,
-        "speed_multiplier": hospital.minutes_per_tick,
+        "speed_multiplier": hospital.get_speed(),
+        "minutes_per_tick": hospital.minutes_per_tick,
         "sim_time": hospital.sim_now,
         "session_started_at": hospital.session_started_at,
         "patient_count": len(hospital.patients),
@@ -168,6 +169,36 @@ async def resume(session: Session = Depends(get_session)):
     session.commit()
     await _broadcast_status()
     return sim_status_payload()
+
+
+@router.post("/speed/{speed}", dependencies=[Depends(require_demo_token)])
+@limiter.limit("10/minute")
+async def set_speed(request: Request, speed: int,
+                   session: Session = Depends(get_session)):
+    """Set simulation speed (1, 120, or 240). Operator-authorized.
+
+    - 1x: Real-time (0.0833 sim-min per 5s tick)
+    - 120x: 10 sim-min per 5s tick (1 real sec = 2 sim-min)
+    - 240x: 20 sim-min per 5s tick (1 real sec = 4 sim-min)
+
+    Does not reset patients or historical data. Speed change is logged
+    in audit trail.
+    """
+    if speed not in (1, 120, 240):
+        raise HTTPException(status_code=400,
+                          detail="Speed must be 1, 120, or 240")
+    old_speed = hospital.get_speed()
+    if not hospital.set_speed(speed):
+        raise HTTPException(status_code=400, detail="Invalid speed")
+    write_audit(session, "SPEED_CHANGED", hospital.sim_now,
+                metadata={"old_speed": old_speed,
+                         "new_speed": speed,
+                         "minutes_per_tick": hospital.minutes_per_tick})
+    session.commit()
+    await _broadcast_status()
+    return {"speed": speed,
+            "minutes_per_tick": hospital.minutes_per_tick,
+            "status": "updated"}
 
 
 async def _broadcast_reset() -> None:
@@ -440,3 +471,45 @@ async def deteriorate(request: Request, patient_id: str,
     await _broadcast_status()
     return {"patient_id": patient_id.upper(),
             "scenario": "rapid_deterioration", "status": "triggered"}
+
+
+@router.post("/deteriorate-accelerated/{patient_id}", dependencies=[Depends(require_demo_token)])
+@limiter.limit("20/minute")
+async def deteriorate_accelerated(request: Request, patient_id: str,
+                                 session: Session = Depends(get_session)):
+    """One-click accelerated simulated deterioration for evaluation demos.
+
+    Works from STANDARD or EVENT_DEMO mode without requiring Start Demo.
+    Uses a 60-simulated-minute accelerated scenario for visible results
+    within 15-30 real seconds at 120x/240x speed.
+
+    This is a SIMULATED TEST ACTION — the scenario, timing, and labeling
+    make clear this is a demonstration control, not a clinical prediction.
+    """
+    sim = hospital.patients.get(patient_id.upper())
+    if sim is None:
+        raise HTTPException(status_code=404, detail="Patient not found")
+    if not hospital.deteriorate_accelerated(patient_id.upper()):
+        raise HTTPException(status_code=404, detail="Patient not found")
+    patient = (
+        session.query(Patient)
+        .filter(Patient.display_id == patient_id.upper())
+        .first()
+    )
+    if patient is not None:
+        patient.scenario = "rapid_deterioration"
+        write_audit(session, "SCENARIO_TRIGGERED", hospital.sim_now,
+                    patient_id=patient.id,
+                    metadata={"scenario": "rapid_deterioration",
+                              "accelerated": True,
+                              "duration_min": 60.0,
+                              "triggered_by": "demo_control",
+                              "label": "SIMULATED TEST ACTION"})
+        session.commit()
+    await _broadcast_status()
+    return {"patient_id": patient_id.upper(),
+            "scenario": "rapid_deterioration",
+            "accelerated": True,
+            "duration_min": 60.0,
+            "status": "triggered",
+            "label": "SIMULATED TEST ACTION"}

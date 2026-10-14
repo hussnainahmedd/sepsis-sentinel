@@ -249,13 +249,10 @@ export default function CommandCenter() {
               Safe demonstration mode — uses existing patients, never deletes data.
               {showcase
                 ? ` Select ${showcase.display_id} (${showcase.bed}) below to trigger simulated deterioration and watch the engine react.`
-                : " Start the event demo, then select a patient to demonstrate simulated deterioration."}
+                : " Select a patient below to demonstrate simulated deterioration."}
             </p>
             <div className="mt-3 grid grid-cols-2 gap-2">
-              <Button variant="primary" disabled={busy || resetting}
-                onClick={() => control(() => api.demoStart(), "Event demo active — safe mode, no data deleted.")}>
-                <Zap size={14} /> Start Demo
-              </Button>
+
               {sim?.status === "RUNNING" ? (
                 <Button disabled={busy || resetting} onClick={() => control(() => api.simPause(), "Simulation paused.")}>
                   <Pause size={14} /> Pause
@@ -268,13 +265,11 @@ export default function CommandCenter() {
               <Button
                 disabled={busy || resetting || !showcase}
                 title={showcase ? `SIMULATED TEST ACTION: Trigger rapid deterioration for ${showcase.display_id}` : "No active patient to deteriorate"}
-                onClick={() => showcase && control(() => api.deteriorate(showcase.display_id), `Simulated deterioration triggered for ${showcase.display_id}.`)}
+                onClick={() => showcase && control(() => api.deteriorateAccelerated(showcase.display_id), `Simulated deterioration triggered for ${showcase.display_id}.`)}
               >
                 <Zap size={14} /> Deteriorate {showcase?.display_id ?? "—"}
               </Button>
-              <Button variant="secondary" disabled={busy || resetting} onClick={() => control(() => api.demoStop(), "Event demo ended — returned to standard mode.")}>
-                End Demo
-              </Button>
+
             </div>
             <p className="mt-2 text-[10px] leading-relaxed text-fog-500">
               ⚠️ SIMULATED TEST ACTION: Deterioration triggers are synthetic scenarios for demonstration.

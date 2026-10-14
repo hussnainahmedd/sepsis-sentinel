@@ -227,18 +227,21 @@ export default function PatientDetail() {
                 setDetBusy(true);
                 setDetNotice(null);
                 try {
-                  await api.deteriorate(patient.display_id);
-                  setDetNotice({ kind: "ok", text: `Deterioration triggered for ${patient.display_id}.` });
+                  await api.deteriorateAccelerated(patient.display_id);
+                  setDetNotice({ kind: "ok", text: `Accelerated simulated deterioration triggered for ${patient.display_id}. (SIMULATED TEST ACTION)` });
                 } catch (e) {
                   setDetNotice({ kind: "err", text: demoErrorMessage(e) });
                 } finally {
                   setDetBusy(false);
                 }
               }}
-              title="Demo control: trigger rapid deterioration for this patient"
+              title="Simulated test action: trigger accelerated deterioration for this patient (60 simulated minutes)"
             >
               <Zap size={14} /> Simulate Deterioration
             </Button>
+            <p className="text-xs text-muted-foreground mt-1">
+              SIMULATED TEST ACTION — Accelerated 60-min scenario for demonstration.
+            </p>
           </div>
         </div>
         {detNotice && (

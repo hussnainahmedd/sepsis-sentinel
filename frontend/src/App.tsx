@@ -29,6 +29,7 @@ function useBootstrap() {
   const applyEvent = useClinicalStore((s) => s.applyEvent);
   const connected = useClinicalStore((s) => s.connected);
   const bumpPoll = useClinicalStore((s) => s.bumpPoll);
+  const refreshAll = useClinicalStore((s) => s.refreshAll);
 
   useEffect(() => {
     let cancelled = false;
@@ -122,6 +123,45 @@ function useBootstrap() {
       if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [connected, bumpPoll, setAlerts, setPatients]);
+
+  // Data-freshness watchdog: detects silent WebSocket (connected but no
+  // fresh patient data). If no patient.updated event or API refresh for
+  // 90 seconds, trigger a safe incremental refresh via bounded APIs.
+  // This handles the case where WS is technically connected but the
+  // backend isn't sending fresh data — the polling fallback above only
+  // runs when WS is disconnected.
+  useEffect(() => {
+    const WATCHDOG_INTERVAL_MS = 30000; // Check every 30s
+    const STALE_THRESHOLD_MS = 90000;   // 90s without fresh data = stale
+    let cancelled = false;
+
+    const check = async () => {
+      if (cancelled) return;
+      // Only check when tab is visible to avoid background-tab wakeups
+      if (document.visibilityState !== "visible") return;
+
+      const lastDataAt = useClinicalStore.getState().lastDataAt;
+      const ageMs = Date.now() - lastDataAt;
+
+      if (ageMs > STALE_THRESHOLD_MS) {
+        // Stale data detected — refresh via bounded APIs (same as
+        // refreshAll, which uses existing egress-optimized endpoints)
+        try {
+          await refreshAll();
+        } catch {
+          // Refresh failed; watchdog will retry on next interval.
+          // Exponential backoff is handled by the polling fallback
+          // if WS is also down.
+        }
+      }
+    };
+
+    const timer = window.setInterval(check, WATCHDOG_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [refreshAll]);
 }
 
 function BootScreen() {

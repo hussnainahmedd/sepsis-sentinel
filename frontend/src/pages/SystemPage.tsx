@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { KeyRound, Pause, Play, Zap } from "lucide-react";
+import { Gauge, KeyRound, Pause, Play, Zap } from "lucide-react";
 import { api, demoErrorMessage } from "../services/api";
 import {
   clearDemoToken, hasDemoToken, setDemoToken,
@@ -60,6 +60,65 @@ function DemoAccessPanel() {
       </div>
       <p className="mt-2 text-xs text-fog-500" aria-live="polite">
         {msg ?? (saved ? "Status: token saved for this session." : "Status: no token saved.")}
+      </p>
+    </section>
+  );
+}
+
+/** Simulation speed selector for authorized operators.
+ * Requires demo access token. Speeds: 1x (real-time), 120x, 240x.
+ * - 120x: 1 real second = 2 simulated minutes (10 sim-min per 5s tick)
+ * - 240x: 1 real second = 4 simulated minutes (20 sim-min per 5s tick)
+ */
+function SpeedControl() {
+  const sim = useClinicalStore((s) => s.sim);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const currentSpeed = sim?.speed_multiplier ?? 120;
+
+  const setSpeed = async (speed: number) => {
+    setBusy(true);
+    setNotice(null);
+    try {
+      await api.setSpeed(speed);
+      setNotice(`Speed set to ${speed}×.`);
+      // Refresh sim status to show new speed
+      const status = await api.simStatus();
+      useClinicalStore.getState().setSim(status);
+    } catch (e) {
+      setNotice(`Failed: ${e instanceof Error ? e.message : "Unknown error"}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="panel p-5">
+      <h2 className="flex items-center gap-2 font-display text-[15px] font-semibold text-fog-100">
+        <Gauge size={15} /> Simulation Speed
+      </h2>
+      <p className="mt-1.5 text-[13px] leading-relaxed text-fog-400">
+        Authorized operator control. Current: <strong className="text-fog-100">{currentSpeed}×</strong>.
+        120× = 1 real sec → 2 sim-min. 240× = 1 real sec → 4 sim-min.
+        Changing speed does not reset patients or delete data.
+      </p>
+      <div className="mt-3 flex gap-2">
+        {[1, 120, 240].map((speed) => (
+          <Button
+            key={speed}
+            variant={currentSpeed === speed ? "primary" : "secondary"}
+            disabled={busy || currentSpeed === speed}
+            onClick={() => setSpeed(speed)}
+          >
+            {speed}×
+          </Button>
+        ))}
+      </div>
+      {notice && (
+        <p className="mt-2 text-xs text-fog-500" aria-live="polite">{notice}</p>
+      )}
+      <p className="mt-2 text-[10px] text-fog-600">
+        SIMULATED TIME — All patient data is synthetically generated.
       </p>
     </section>
   );
@@ -144,6 +203,7 @@ export default function SystemPage() {
 
         <div className="space-y-4">
           <DemoAccessPanel />
+          <SpeedControl />
           <section className="panel p-5">
             <h2 className="font-display text-[15px] font-semibold text-fog-100">Simulation Control</h2>
             <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-[13px]">
@@ -151,9 +211,9 @@ export default function SystemPage() {
               <dd className="text-right font-medium text-fog-100">{sim?.status ?? "—"}</dd>
               <dt className="text-fog-500">Mode</dt>
               <dd className="text-right font-medium text-fog-100">{sim?.mode ?? "—"}</dd>
-              <dt className="text-fog-500">Configured simulation speed</dt>
+              <dt className="text-fog-500">Simulation speed</dt>
               <dd className="tnum text-right font-medium text-fog-100">
-                {sim ? `${sim.speed_multiplier * 60}×` : "—"}
+                {sim ? `${sim.speed_multiplier}×` : "—"}
               </dd>
               <dt className="text-fog-500">Throughput note</dt>
               <dd className="text-right text-[12px] leading-relaxed text-fog-400">

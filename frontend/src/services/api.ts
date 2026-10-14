@@ -174,6 +174,10 @@ export const api = {
   simStart: () => req<SimStatus>("/api/v1/simulation/start", { method: "POST" }),
   simPause: () => req<SimStatus>("/api/v1/simulation/pause", { method: "POST" }),
   simResume: () => req<SimStatus>("/api/v1/simulation/resume", { method: "POST" }),
+  /** Set simulation speed (1, 120, or 240). Operator-authorized.
+   * 1x: real-time, 120x: 1 real sec = 2 sim-min, 240x: 1 real sec = 4 sim-min. */
+  setSpeed: (speed: number) =>
+    protectedReq(`/api/v1/simulation/speed/${speed}`, { method: "POST" }),
   simReset: () => protectedReq<ResetAccepted>("/api/v1/simulation/reset", { method: "POST" }),
   demoStart: () => protectedReq<ResetAccepted>("/api/v1/simulation/demo/start", { method: "POST" }),
   demoStop: () => req<SimStatus>("/api/v1/simulation/demo/stop", { method: "POST" }),
@@ -181,4 +185,10 @@ export const api = {
   resetStatus: () => req<ResetStatus>("/api/v1/simulation/reset/status"),
   deteriorate: (id: string) =>
     protectedReq(`/api/v1/simulation/deteriorate/${id}`, { method: "POST" }),
+  /** One-click accelerated deterioration for evaluation demos.
+   * Works from STANDARD mode without requiring Start Demo.
+   * 15-simulated-minute scenario for visible results in 15-30 real seconds.
+   * Labeled as SIMULATED TEST ACTION in audit trail. */
+  deteriorateAccelerated: (id: string) =>
+    protectedReq(`/api/v1/simulation/deteriorate-accelerated/${id}`, { method: "POST" }),
 };
