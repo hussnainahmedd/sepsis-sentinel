@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { BellRing, Pause, Play, RotateCcw, Zap } from "lucide-react";
+import { BellRing, Pause, Play, Zap } from "lucide-react";
 import { useClinicalStore, sortPatients } from "../stores/clinicalStore";
 import { api, demoErrorMessage } from "../services/api";
 import { PipelineStrip } from "../components/PipelineStrip";
@@ -22,7 +22,7 @@ export default function CommandCenter() {
   const [unit, setUnit] = useState("All Units");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
-  const { resetting, resetProgress, runReset } = useResetFlow(setNotice);
+  const { resetting, resetProgress } = useResetFlow(setNotice);
 
   const list = useMemo(() => Object.values(patients), [patients]);
   /** Demo deterioration target: highest-risk active patient, never a

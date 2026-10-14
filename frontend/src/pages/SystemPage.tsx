@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { KeyRound, Pause, Play, RotateCcw, Zap } from "lucide-react";
+import { KeyRound, Pause, Play, Zap } from "lucide-react";
 import { api, demoErrorMessage } from "../services/api";
 import {
   clearDemoToken, hasDemoToken, setDemoToken,
@@ -75,7 +75,7 @@ export default function SystemPage() {
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
-  const { resetting, resetProgress, runReset } = useResetFlow(setNotice);
+  const { resetting, resetProgress } = useResetFlow(setNotice);
 
   useEffect(() => {
     let cancelled = false;
