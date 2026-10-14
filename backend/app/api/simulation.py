@@ -359,29 +359,58 @@ def get_reset_status():
     return reset_status_payload()
 
 
-@router.post("/demo/start", dependencies=[Depends(require_demo_token)], status_code=202)
+@router.post("/demo/start", dependencies=[Depends(require_demo_token)])
 @limiter.limit("20/minute")
-async def demo_start(request: Request):
-    """EVENT DEMO MODE: fresh reset, 240x clinical time, showcase patient
-    armed. The full deterioration arc plays in ~60–90 real seconds.
+async def demo_start(request: Request, session: Session = Depends(get_session)):
+    """SAFE EVENT DEMO MODE: activate demonstration mode using the existing
+    simulated hospital state. NON-DESTRUCTIVE — never wipes, reseeds, or
+    deletes any database records.
 
-    Returns 202 immediately; the reset runs in the background. Poll
-    GET /api/v1/simulation/reset/status until completed/failed.
-    Concurrent requests get 409 while a reset is running.
+    This endpoint:
+    - Sets hospital.mode = "EVENT_DEMO" (enables demo UI features)
+    - Ensures hospital.status = "RUNNING" (resumes if paused)
+    - Preserves all existing patients, observations, predictions, alerts
+    - Writes a DEMO_STARTED audit event
+
+    Use POST /deteriorate/{patient_id} to trigger simulated deterioration
+    on a specific patient. Use POST /demo/stop to return to STANDARD mode.
+
+    Idempotent: repeated calls while already in EVENT_DEMO mode return
+    the current status without side effects.
     """
+    # Idempotency: already in demo mode → return status, no changes
+    if hospital.mode == "EVENT_DEMO":
+        return sim_status_payload()
+
     hospital.mode = "EVENT_DEMO"
     hospital.status = "RUNNING"
-    hospital.minutes_per_tick = 4.0
-    return await _schedule_reset(
-        "demo", "DEMO_STARTED",
-        {"speed": "240x", "showcase_patient": "P-1047"})
+    # Do NOT change simulation speed automatically. The existing egress
+    # optimizations and configured tick rate are preserved. Operators can
+    # adjust speed separately if needed for the demonstration.
+    write_audit(session, "DEMO_STARTED", hospital.sim_now,
+                metadata={"mode": "EVENT_DEMO", "non_destructive": True})
+    session.commit()
+    await _broadcast_status()
+    return sim_status_payload()
 
 
 @router.post("/demo/stop")
 async def demo_stop(session: Session = Depends(get_session)):
+    """End Event Demo Mode: return to STANDARD mode without resetting
+    the database. All patients, observations, predictions, and alerts
+    are preserved.
+
+    Idempotent: repeated calls while already in STANDARD mode return
+    the current status without side effects.
+    """
+    # Idempotency: already in standard mode → return status, no changes
+    if hospital.mode == "STANDARD":
+        return sim_status_payload()
+
     hospital.mode = "STANDARD"
-    hospital.minutes_per_tick = 2.0
-    write_audit(session, "DEMO_STOPPED", hospital.sim_now)
+    # Do NOT reset minutes_per_tick — preserve the operator's configured speed.
+    write_audit(session, "DEMO_STOPPED", hospital.sim_now,
+                metadata={"mode": "STANDARD", "non_destructive": True})
     session.commit()
     await _broadcast_status()
     return sim_status_payload()

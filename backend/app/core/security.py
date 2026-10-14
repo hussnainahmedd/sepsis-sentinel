@@ -52,7 +52,7 @@ async def require_demo_token(
     provided = _token_from_request(request, credentials)
     if not provided or not secrets.compare_digest(provided, expected):
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
+            status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Demo token required",
         )
 

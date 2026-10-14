@@ -246,13 +246,14 @@ export default function CommandCenter() {
           <section className="panel border-clinical-500/25 p-4">
             <h2 className="font-display text-[14px] font-semibold text-fog-100">Event Demo</h2>
             <p className="mt-1 text-xs leading-relaxed text-fog-400">
+              Safe demonstration mode — uses existing patients, never deletes data.
               {showcase
-                ? `Repeatable judging demo: watch ${showcase.display_id} (${showcase.bed}) deteriorate over the next 60–90 seconds as the engine reacts.`
-                : "Repeatable judging demo: start the event demo to arm the showcase patient, then watch the engine react over 60–90 seconds."}
+                ? ` Select ${showcase.display_id} (${showcase.bed}) below to trigger simulated deterioration and watch the engine react.`
+                : " Start the event demo, then select a patient to demonstrate simulated deterioration."}
             </p>
             <div className="mt-3 grid grid-cols-2 gap-2">
               <Button variant="primary" disabled={busy || resetting}
-                onClick={() => runReset(() => api.demoStart(), "Event demo ready — watch P-1047.")}>
+                onClick={() => control(() => api.demoStart(), "Event demo active — safe mode, no data deleted.")}>
                 <Zap size={14} /> Start Demo
               </Button>
               {sim?.status === "RUNNING" ? (
@@ -266,15 +267,19 @@ export default function CommandCenter() {
               )}
               <Button
                 disabled={busy || resetting || !showcase}
-                title={showcase ? `Trigger rapid deterioration for ${showcase.display_id}` : "No active patient to deteriorate"}
-                onClick={() => showcase && control(() => api.deteriorate(showcase.display_id), `Deterioration triggered for ${showcase.display_id}.`)}
+                title={showcase ? `SIMULATED TEST ACTION: Trigger rapid deterioration for ${showcase.display_id}` : "No active patient to deteriorate"}
+                onClick={() => showcase && control(() => api.deteriorate(showcase.display_id), `Simulated deterioration triggered for ${showcase.display_id}.`)}
               >
                 <Zap size={14} /> Deteriorate {showcase?.display_id ?? "—"}
               </Button>
-              <Button disabled={busy || resetting} onClick={() => runReset(() => api.simReset(), "Demo reset complete.")}>
-                <RotateCcw size={14} /> Reset Demo
+              <Button variant="secondary" disabled={busy || resetting} onClick={() => control(() => api.demoStop(), "Event demo ended — returned to standard mode.")}>
+                End Demo
               </Button>
             </div>
+            <p className="mt-2 text-[10px] leading-relaxed text-fog-500">
+              ⚠️ SIMULATED TEST ACTION: Deterioration triggers are synthetic scenarios for demonstration.
+              In real hospital deployment, vital changes come from actual bedside monitors and lab/EHR feeds.
+            </p>
             {resetting && (
               <p className="mt-2.5 flex items-center gap-2 text-[11px] font-medium text-fog-300" aria-live="polite">
                 <span className="h-2 w-2 animate-pulse rounded-full bg-moderate" />
@@ -296,7 +301,7 @@ export default function CommandCenter() {
             )}
             {sim?.mode === "EVENT_DEMO" && (
               <p className="mt-2.5 text-[11px] font-medium text-moderate">
-                Event Demo Mode active · 240× clinical time
+                Event Demo Mode active · Safe mode — no data deletion
               </p>
             )}
           </section>

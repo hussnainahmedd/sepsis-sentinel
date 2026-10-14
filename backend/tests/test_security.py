@@ -35,22 +35,22 @@ def _guard_off(monkeypatch):
 def test_reset_blocked_without_token(client, monkeypatch):
     _guard_on(monkeypatch)
     r = client.post("/api/v1/simulation/reset")
-    assert r.status_code == 403
+    assert r.status_code == 401
 
 
 def test_reset_blocked_with_wrong_token(client, monkeypatch):
     _guard_on(monkeypatch)
     r = client.post("/api/v1/simulation/reset",
                     headers={"X-Demo-Token": "nope"})
-    assert r.status_code == 403
+    assert r.status_code == 401
 
 
 def test_acknowledge_blocked_without_token(client, monkeypatch):
     _guard_on(monkeypatch)
-    # Guard runs before the alert lookup, so even a bogus id is 403 not 404.
+    # Guard runs before the alert lookup, so even a bogus id is 401 not 404.
     r = client.post("/api/v1/alerts/99999/acknowledge",
                     json={"actor": "tester"})
-    assert r.status_code == 403
+    assert r.status_code == 401
 
 
 def test_escalate_accepts_bearer_token(client, monkeypatch):

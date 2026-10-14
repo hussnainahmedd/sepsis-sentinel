@@ -177,7 +177,7 @@ export default function SystemPage() {
               </p>
             )}
             <div className="mt-4 grid grid-cols-2 gap-2">
-              <Button variant="primary" disabled={busy || resetting} onClick={() => runReset(() => api.demoStart(), "Event demo ready — watch P-1047.")}>
+              <Button variant="primary" disabled={busy || resetting} onClick={() => control(() => api.demoStart(), "Event demo active — safe mode, no data deleted.")}>
                 <Zap size={14} /> Start Event Demo
               </Button>
               {sim?.status === "RUNNING" ? (
@@ -191,15 +191,19 @@ export default function SystemPage() {
               )}
               <Button
                 disabled={busy || resetting || !showcase}
-                title={showcase ? `Trigger rapid deterioration for ${showcase.display_id}` : "No active patient to deteriorate"}
-                onClick={() => showcase && control(() => api.deteriorate(showcase.display_id), `Deterioration triggered for ${showcase.display_id}.`)}
+                title={showcase ? `SIMULATED TEST ACTION: Trigger rapid deterioration for ${showcase.display_id}` : "No active patient to deteriorate"}
+                onClick={() => showcase && control(() => api.deteriorate(showcase.display_id), `Simulated deterioration triggered for ${showcase.display_id}.`)}
               >
                 <Zap size={14} /> Deteriorate {showcase?.display_id ?? "—"}
               </Button>
-              <Button disabled={busy || resetting} onClick={() => runReset(() => api.simReset(), "Demo reset complete.")}>
-                <RotateCcw size={14} /> Reset Demo
+              <Button variant="secondary" disabled={busy || resetting} onClick={() => control(() => api.demoStop(), "Event demo ended — returned to standard mode.")}>
+                End Demo
               </Button>
             </div>
+            <p className="mt-2 text-[10px] leading-relaxed text-fog-500">
+              ⚠️ SIMULATED TEST ACTION: Deterioration triggers are synthetic scenarios for demonstration.
+              In real hospital deployment, vital changes come from actual bedside monitors and lab/EHR feeds.
+            </p>
             {resetting && (
               <p className="mt-3 flex items-center gap-2 text-xs font-medium text-fog-300" aria-live="polite">
                 <span className="h-2 w-2 animate-pulse rounded-full bg-moderate" />
