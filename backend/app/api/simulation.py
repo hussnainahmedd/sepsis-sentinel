@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.core.security import limiter, require_demo_token
+from app.core.config import settings
 from app.database.db import SessionLocal, get_session
 from app.models.tables import (Alert, AuditLog, Observation, Patient,
                                RiskPrediction, SimulationSession,
@@ -107,6 +108,10 @@ def _reset_database(session: Session) -> None:
     except Exception:
         session.rollback()
         raise
+    # Egress optimization: invalidate incremental caches after wipe.
+    # Without this, the caches would serve stale pre-wipe data.
+    from app.services.clinical_loop import invalidate_caches
+    invalidate_caches()
 
 
 def bootstrap(session: Session, progress_cb=None) -> None:
@@ -288,7 +293,18 @@ async def _schedule_reset(kind: str, audit_event: str | None,
     Raises 409 if a reset is already running. The check-then-acquire is
     atomic: no await point sits between them in the single-threaded
     event loop, so two concurrent requests cannot both acquire.
+
+    Raises 403 if ALLOW_DEMO_RESET is not explicitly enabled. This
+    protects recovered/historical data from accidental wipes via
+    /demo/start or /reset. Set ALLOW_DEMO_RESET=true when a fresh
+    demo wipe is intentionally desired.
     """
+    if not settings.allow_demo_reset:
+        raise HTTPException(
+            status_code=403,
+            detail="Database reset is disabled (ALLOW_DEMO_RESET=false). "
+                   "This protects recovered data from accidental deletion. "
+                   "Set ALLOW_DEMO_RESET=true to enable intentional resets.")
     if _reset_lock.locked() or hospital.reset_state == RESET_RUNNING:
         raise HTTPException(status_code=409,
                             detail="A reset is already in progress")

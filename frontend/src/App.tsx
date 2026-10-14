@@ -86,23 +86,41 @@ function useBootstrap() {
     return () => poller.stop();
   }, [setSim]);
 
-  // Polling fallback: if the socket drops, keep patients/alerts honest
-  // at 5s. (simStatus is covered by the live-clock poll above.)
+  // Polling fallback: if the socket drops, keep patients/alerts honest.
+  // Egress-optimized: 30s base interval with exponential backoff on
+  // failures (max 5 min). Previously 5s fixed — too aggressive for
+  // Supabase Free quota. (simStatus is covered by the live-clock poll above.)
   useEffect(() => {
     if (connected) return;
-    const t = window.setInterval(async () => {
+    let timer: number | undefined;
+    let failures = 0;
+    let cancelled = false;
+    const BASE_MS = 30000;
+    const MAX_MS = 300000;
+    const poll = async () => {
+      if (cancelled) return;
       try {
         const [patients, alerts] = await Promise.all([
           api.patients(), api.alerts(),
         ]);
+        if (cancelled) return;
         setPatients(patients);
         setAlerts(alerts);
         bumpPoll();
+        failures = 0; // reset backoff on success
       } catch {
-        /* still offline */
+        failures += 1; // exponential backoff on failure
       }
-    }, 5000);
-    return () => window.clearInterval(t);
+      if (!cancelled) {
+        const delay = Math.min(MAX_MS, BASE_MS * Math.pow(2, failures));
+        timer = window.setTimeout(poll, delay);
+      }
+    };
+    timer = window.setTimeout(poll, BASE_MS);
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
   }, [connected, bumpPoll, setAlerts, setPatients]);
 }
 

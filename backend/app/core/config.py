@@ -47,7 +47,9 @@ class AlertRules:
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True)
 class SimulationConfig:
-    tick_seconds: float = 1.0             # real seconds per engine tick
+    tick_seconds: float = field(
+        default_factory=lambda: float(os.getenv("SIMULATION_TICK_SECONDS", "1.0"))
+    )  # real seconds per engine tick (increase to reduce DB egress)
     minutes_per_tick: float = 2.0         # clinical minutes per tick (120x)
     demo_minutes_per_tick: float = 4.0    # Event Demo Mode (240x)
     backfill_hours: float = 6.0           # history generated on (re)start
@@ -90,6 +92,13 @@ class Settings:
     # Demo write-guard. When set, destructive demo endpoints require the
     # token (X-Demo-Token header or Bearer). Unset = open (local dev only).
     demo_token: str = field(default_factory=lambda: os.getenv("DEMO_TOKEN", ""))
+    # Destructive reset safeguard. When false (default), /demo/start and
+    # /reset refuse to wipe the database, protecting recovered/historical
+    # data from accidental deletion. Set ALLOW_DEMO_RESET=true explicitly
+    # when a fresh demo wipe is intentionally desired.
+    allow_demo_reset: bool = field(
+        default_factory=lambda: os.getenv("ALLOW_DEMO_RESET", "false").lower() == "true"
+    )
     risk_thresholds: RiskThresholds = field(default_factory=RiskThresholds)
     alert_rules: AlertRules = field(default_factory=AlertRules)
     simulation: SimulationConfig = field(default_factory=SimulationConfig)

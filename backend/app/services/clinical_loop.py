@@ -6,16 +6,18 @@ exactly the pipeline that keeps running afterwards.
 """
 from __future__ import annotations
 
-from datetime import timedelta
+from collections import deque
+from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
 
 from app.alerts.engine import _UNSET, evaluate_alerts, serialize_alert
 from app.core.config import settings
-from app.models.tables import Alert, Patient, RiskPrediction
+from app.models.tables import Alert, Observation, Patient, RiskPrediction
 from app.services import risk_service, snapshots, v1_pipeline
 from app.services import perf_diagnostics as perf
 from app.services.backfill_buffer import BackfillBuffer
+from app.services.risk_service import FEATURE_WINDOW_MINUTES
 from app.simulator.engine import VirtualHospital
 
 # Stage 3: last V1 clinical hour already pushed per patient over the WS
@@ -23,6 +25,178 @@ from app.simulator.engine import VirtualHospital
 # repeated duplicate V1 payloads on ticks where no new hourly V1
 # prediction exists. Keyed by patient id -> clinical_hour (None = none).
 _last_v1_hour_sent: dict[int, int | None] = {}
+
+
+class ObservationWindowCache:
+    """Incremental in-memory cache of the 130-minute observation window.
+
+    Replaces the per-pass full-window SELECT (~7,800 rows/sec) with an
+    incremental fetch of only new rows (~120 rows/sec).
+
+    Correctness guarantees:
+    - First use per patient (or after invalidation): full 130-min fetch.
+    - Time jumps backward or forward beyond the window: full refetch.
+    - New patients: full fetch for that patient only.
+    - Discharged patients: evicted via `evict_patient`.
+    - Demo reset (/demo/start): call `invalidate_all`.
+
+    The cache stores ORM Observation objects. It is only used within the
+    live simulation loop where the session remains open for the pass
+    duration. Never used for backfill (which has its own buffer).
+    """
+
+    def __init__(self, window_minutes: int = FEATURE_WINDOW_MINUTES):
+        self._window = timedelta(minutes=window_minutes)
+        self._data: dict[int, deque] = {}
+        self._last_seen: dict[int, datetime] = {}
+        self._last_now: datetime | None = None
+
+    def _is_time_jump(self, now: datetime) -> bool:
+        """Detect backward jumps or forward jumps beyond the window."""
+        if self._last_now is None:
+            return True  # first run → full fetch
+        if now < self._last_now:
+            return True  # backward jump → full refetch
+        if now - self._last_now > self._window:
+            return True  # forward jump beyond window → full refetch
+        return False
+
+    def invalidate_all(self) -> None:
+        """Clear everything (e.g., after /demo/start wipes the DB)."""
+        self._data.clear()
+        self._last_seen.clear()
+        self._last_now = None
+
+    def evict_patient(self, patient_id: int) -> None:
+        """Remove a discharged patient's data."""
+        self._data.pop(patient_id, None)
+        self._last_seen.pop(patient_id, None)
+
+    def get_window(self, session: Session, patient_ids: list[int],
+                   now: datetime) -> dict[int, list]:
+        """Return {patient_id: [Observation, ...]} for the window.
+
+        Uses incremental fetch when safe, full fetch on first run,
+        time jumps, or per-patient cache misses.
+        """
+        from app.models.tables import Observation as _Obs
+
+        result: dict[int, list] = {}
+        full_refetch = self._is_time_jump(now)
+        window_start = now - self._window
+
+        if full_refetch:
+            # Full 130-min fetch for all patients (first run or time jump)
+            rows = (
+                session.query(_Obs)
+                .filter(_Obs.patient_id.in_(patient_ids),
+                        _Obs.timestamp <= now,
+                        _Obs.timestamp >= window_start)
+                .order_by(_Obs.patient_id, _Obs.timestamp, _Obs.id)
+                .all()
+            )
+            for pid in patient_ids:
+                self._data[pid] = deque()
+                self._last_seen[pid] = window_start
+            for r in rows:
+                self._data[r.patient_id].append(r)
+                if r.timestamp > self._last_seen[r.patient_id]:
+                    self._last_seen[r.patient_id] = r.timestamp
+            self._last_now = now
+        else:
+            # Incremental: fetch only rows newer than last seen
+            for pid in patient_ids:
+                if pid not in self._data:
+                    # New patient: full fetch for this patient only
+                    rows = (
+                        session.query(_Obs)
+                        .filter(_Obs.patient_id == pid,
+                                _Obs.timestamp <= now,
+                                _Obs.timestamp >= window_start)
+                        .order_by(_Obs.timestamp, _Obs.id)
+                        .all()
+                    )
+                    self._data[pid] = deque(rows)
+                    self._last_seen[pid] = max(
+                        (r.timestamp for r in rows), default=window_start)
+                else:
+                    # Incremental fetch
+                    last = self._last_seen[pid]
+                    new_rows = (
+                        session.query(_Obs)
+                        .filter(_Obs.patient_id == pid,
+                                _Obs.timestamp > last,
+                                _Obs.timestamp <= now)
+                        .order_by(_Obs.timestamp, _Obs.id)
+                        .all()
+                    )
+                    dq = self._data[pid]
+                    for r in new_rows:
+                        dq.append(r)
+                    if new_rows:
+                        self._last_seen[pid] = new_rows[-1].timestamp
+                    # Evict rows older than window
+                    while dq and dq[0].timestamp < window_start:
+                        dq.popleft()
+            self._last_now = now
+
+        for pid in patient_ids:
+            result[pid] = list(self._data.get(pid, []))
+        return result
+
+
+class V1ScoredCache:
+    """In-memory cache of scored V1 clinical hours per patient.
+
+    Replaces the per-pass unbounded SELECT of all historical scored hours
+    (~15k rows/sec and growing) with a dict lookup.
+
+    Correctness: scored hours are immutable (UNIQUE constraint prevents
+    duplicates; hours are never deleted except via /demo/start which calls
+    invalidate_all). New scores are added via mark_scored. On process
+    restart, each patient's set is populated lazily on first encounter.
+    """
+
+    def __init__(self):
+        self._scored: dict[int, set[int]] = {}
+        self._populated: set[int] = set()
+
+    def invalidate_all(self) -> None:
+        self._scored.clear()
+        self._populated.clear()
+
+    def evict_patient(self, patient_id: int) -> None:
+        self._scored.pop(patient_id, None)
+        self._populated.discard(patient_id)
+
+    def get_scored(self, session: Session, patient_id: int,
+                   model_version: str) -> set[int]:
+        """Return set of scored clinical hours for a patient."""
+        if patient_id not in self._populated:
+            from app.models.tables import V1HourlyPrediction
+            rows = (
+                session.query(V1HourlyPrediction.clinical_hour)
+                .filter_by(patient_id=patient_id, model_version=model_version)
+                .all()
+            )
+            self._scored[patient_id] = {r[0] for r in rows}
+            self._populated.add(patient_id)
+        return self._scored[patient_id]
+
+    def mark_scored(self, patient_id: int, hour: int) -> None:
+        self._scored.setdefault(patient_id, set()).add(hour)
+        self._populated.add(patient_id)
+
+
+# Module-level caches (live simulation only; backfill uses its own buffer)
+_obs_window_cache = ObservationWindowCache()
+_v1_scored_cache = V1ScoredCache()
+
+
+def invalidate_caches() -> None:
+    """Clear all incremental caches. Call after /demo/start or DB wipe."""
+    _obs_window_cache.invalidate_all()
+    _v1_scored_cache.invalidate_all()
 
 
 def _v1_ws_state(session: Session, patient: Patient,
@@ -140,27 +314,18 @@ def _run_pass_inner(session: Session, hospital: VirtualHospital,
         _by_id = {p.id: p for p in _rows}
         for _pid in _pids:
             patient_map[_pid] = _by_id.get(_pid)  # None if missing
-    # Stage 2B optimization: batch V1 scored-hours checks into one query.
-    # For live mode, fetch all scored (patient_id, clinical_hour) pairs upfront
-    # instead of 24 individual queries. Maps patient_id -> set of hours.
+    # Stage 2B (egress-optimized): V1 scored-hours via in-memory cache.
+    # Previously fetched ALL historical (patient_id, clinical_hour) pairs
+    # every pass (~15k rows/sec, growing unbounded). Now uses V1ScoredCache:
+    # per-patient sets populated lazily once, then dict lookups.
     # Only for live mode; backfill uses the buffer.
     v1_scored_map: dict[int, set[int]] = {}
     if buffer is None and updates and settings.risk_model_mode in ("parallel", "v1"):
-        from app.models.tables import V1HourlyPrediction
         from app.services.v1_pipeline import V1_VERSION
         _vpids = [upd["db_id"] for upd in updates]
-        # Initialize all patients with empty sets (handles no-history case)
         for _pid in _vpids:
-            v1_scored_map[_pid] = set()
-        _vrows = (
-            session.query(V1HourlyPrediction.patient_id,
-                          V1HourlyPrediction.clinical_hour)
-            .filter(V1HourlyPrediction.patient_id.in_(_vpids),
-                    V1HourlyPrediction.model_version == V1_VERSION)
-            .all()
-        )
-        for _vpid, _hour in _vrows:
-            v1_scored_map[_vpid].add(_hour)
+            v1_scored_map[_pid] = _v1_scored_cache.get_scored(
+                session, _pid, V1_VERSION)
     # Stage 3B Option A: batch previous-risk lookups into one query.
     # For live mode, fetch the latest risk prediction with timestamp < now
     # for all patients upfront instead of 24 individual queries. Uses
@@ -199,31 +364,17 @@ def _run_pass_inner(session: Session, hospital: VirtualHospital,
         )
         for _ppid, _pprob, _plevel in _prows:
             prev_risk_cache[_ppid] = (_pprob, _plevel)
-    # Stage 3B Option B: batch observation-window lookups into one query.
-    # For live mode, fetch the 130-minute observation window for all patients
-    # upfront instead of 24 individual queries. Must run after
-    # hospital.produce() (which bulk-inserts this pass's observations with
-    # timestamp == now) so the batch sees them in the same transaction.
-    # Only for live mode; backfill uses the buffer.
-    # Included in the batch_prefetch phase timing above.
-    from app.models.tables import Observation as _Obs
-    from app.services.risk_service import FEATURE_WINDOW_MINUTES as _FWM
+    # Stage 3B (egress-optimized): observation window via incremental cache.
+    # Previously fetched the full 130-minute window (~7,800 rows) every pass.
+    # Now uses ObservationWindowCache: full fetch on first run/time-jump,
+    # incremental fetch of only new rows thereafter (~120 rows/pass).
+    # Must run after hospital.produce() so the cache sees this pass's
+    # observations in the same transaction. Only for live mode; backfill
+    # uses the buffer. Included in the batch_prefetch phase timing above.
     obs_window_map: dict[int, list] = {}
     if buffer is None and updates:
-        from datetime import timedelta as _td
         _opids = [upd["db_id"] for upd in updates]
-        for _pid in _opids:
-            obs_window_map[_pid] = []  # empty if no history
-        _orows = (
-            session.query(_Obs)
-            .filter(_Obs.patient_id.in_(_opids),
-                    _Obs.timestamp <= now,
-                    _Obs.timestamp >= now - _td(minutes=_FWM))
-            .order_by(_Obs.patient_id, _Obs.timestamp, _Obs.id)
-            .all()
-        )
-        for _r in _orows:
-            obs_window_map[_r.patient_id].append(_r)
+        obs_window_map = _obs_window_cache.get_window(session, _opids, now)
     # Stage 4 Candidate 1: batch autoresolve window queries into one query.
     # For live mode, fetch (timestamp, risk_probability) for all patients with
     # timestamp >= window_start. The current pass's predictions are flushed

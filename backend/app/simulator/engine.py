@@ -604,6 +604,12 @@ class VirtualHospital:
         self._free_beds[row.bed] = now + timedelta(
             hours=sim.rng.uniform(*BED_TURNOVER_HOURS))
         del self.patients[sim.display_id]
+        # Egress optimization: evict discharged patient from incremental caches.
+        # DB rows are retained (history preserved); only the in-memory
+        # window is freed. A new admission gets a new patient_id.
+        from app.services.clinical_loop import _obs_window_cache, _v1_scored_cache
+        _obs_window_cache.evict_patient(row.id)
+        _v1_scored_cache.evict_patient(row.id)
         transitions.append({"kind": "discharged", "display_id": sim.display_id,
                             "db_id": row.id, "bed": row.bed})
 

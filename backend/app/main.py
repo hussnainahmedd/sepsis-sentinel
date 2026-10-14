@@ -25,7 +25,7 @@ from app.api import dashboard as dashboard_api
 from app.api import patients as patients_api
 from app.api import simulation as simulation_api
 from app.api import system as system_api
-from app.core.config import PROTOTYPE_LABEL
+from app.core.config import PROTOTYPE_LABEL, settings
 from app.core.security import limiter, warn_if_unprotected
 from app.database.db import SessionLocal, init_db
 from app.services import clinical_loop
@@ -104,7 +104,11 @@ async def _engine_loop() -> None:
                       traceback.format_exc())
             await asyncio.sleep(1.0)
         elapsed = time.monotonic() - started
-        await asyncio.sleep(max(0.1, 1.0 - elapsed))
+        # Egress safeguard: tick interval is configurable via
+        # SIMULATION_TICK_SECONDS (default 1.0). Increase to reduce
+        # database read/write frequency during idle periods.
+        tick = settings.simulation.tick_seconds
+        await asyncio.sleep(max(0.1, tick - elapsed))
 
 
 @asynccontextmanager
@@ -150,8 +154,6 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan,
 )
-
-from app.core.config import settings  # noqa: E402
 
 app.add_middleware(
     CORSMiddleware,

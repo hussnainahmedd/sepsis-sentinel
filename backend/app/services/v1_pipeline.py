@@ -322,6 +322,12 @@ def score_due_hours(
                 "persistent_alert_state": state["persistent_alert_state"],
                 "threshold": RAW_THRESHOLD,
             })
+        else:
+            # Egress optimization: update the in-memory scored-hours cache
+            # so the next pass doesn't need a DB query to see this hour.
+            # (Deferred import avoids circular dependency.)
+            from app.services import clinical_loop as _cl
+            _cl._v1_scored_cache.mark_scored(patient.id, hour)
 
         if state["persistent_alert_state"]:
             events.extend(_ensure_v1_alert(session, patient, row, boundary))
