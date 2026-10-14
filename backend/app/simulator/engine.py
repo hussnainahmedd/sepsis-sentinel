@@ -808,5 +808,27 @@ class VirtualHospital:
         sim.scenario_elapsed = sim.last_progress * sim.duration_min  # continue from current state
         return True
 
+    def deteriorate_accelerated(self, display_id: str) -> bool:
+        """One-click accelerated deterioration for evaluation demos.
+
+        Works from any mode (STANDARD or EVENT_DEMO) with a 15-simulated-minute
+        rapid deterioration scenario. This is explicitly a SIMULATED TEST ACTION
+        for demonstration purposes — real clinical deterioration pace is
+        determined by patient physiology, not configuration.
+
+        The 15-minute duration ensures visible vital-sign changes within
+        5-10 real seconds and operational risk response within 15-30 real
+        seconds at 120x simulation speed, while maintaining smooth,
+        physiologically coherent transitions via the existing tau=16min
+        smoothing.
+        """
+        sim = self.patients.get(display_id)
+        if sim is None:
+            return False
+        sim.scenario = "rapid_deterioration"
+        sim.duration_min = 15.0  # Accelerated for demo visibility
+        sim.scenario_elapsed = sim.last_progress * sim.duration_min
+        return True
+
 
 hospital = VirtualHospital()

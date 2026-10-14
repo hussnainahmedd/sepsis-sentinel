@@ -181,4 +181,10 @@ export const api = {
   resetStatus: () => req<ResetStatus>("/api/v1/simulation/reset/status"),
   deteriorate: (id: string) =>
     protectedReq(`/api/v1/simulation/deteriorate/${id}`, { method: "POST" }),
+  /** One-click accelerated deterioration for evaluation demos.
+   * Works from STANDARD mode without requiring Start Demo.
+   * 15-simulated-minute scenario for visible results in 15-30 real seconds.
+   * Labeled as SIMULATED TEST ACTION in audit trail. */
+  deteriorateAccelerated: (id: string) =>
+    protectedReq(`/api/v1/simulation/deteriorate-accelerated/${id}`, { method: "POST" }),
 };

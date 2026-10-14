@@ -440,3 +440,45 @@ async def deteriorate(request: Request, patient_id: str,
     await _broadcast_status()
     return {"patient_id": patient_id.upper(),
             "scenario": "rapid_deterioration", "status": "triggered"}
+
+
+@router.post("/deteriorate-accelerated/{patient_id}", dependencies=[Depends(require_demo_token)])
+@limiter.limit("20/minute")
+async def deteriorate_accelerated(request: Request, patient_id: str,
+                                 session: Session = Depends(get_session)):
+    """One-click accelerated simulated deterioration for evaluation demos.
+
+    Works from STANDARD or EVENT_DEMO mode without requiring Start Demo.
+    Uses a 15-simulated-minute accelerated scenario for visible results
+    within 15-30 real seconds at 120x speed.
+
+    This is a SIMULATED TEST ACTION — the scenario, timing, and labeling
+    make clear this is a demonstration control, not a clinical prediction.
+    """
+    sim = hospital.patients.get(patient_id.upper())
+    if sim is None:
+        raise HTTPException(status_code=404, detail="Patient not found")
+    if not hospital.deteriorate_accelerated(patient_id.upper()):
+        raise HTTPException(status_code=404, detail="Patient not found")
+    patient = (
+        session.query(Patient)
+        .filter(Patient.display_id == patient_id.upper())
+        .first()
+    )
+    if patient is not None:
+        patient.scenario = "rapid_deterioration"
+        write_audit(session, "SCENARIO_TRIGGERED", hospital.sim_now,
+                    patient_id=patient.id,
+                    metadata={"scenario": "rapid_deterioration",
+                              "accelerated": True,
+                              "duration_min": 15.0,
+                              "triggered_by": "demo_control",
+                              "label": "SIMULATED TEST ACTION"})
+        session.commit()
+    await _broadcast_status()
+    return {"patient_id": patient_id.upper(),
+            "scenario": "rapid_deterioration",
+            "accelerated": True,
+            "duration_min": 15.0,
+            "status": "triggered",
+            "label": "SIMULATED TEST ACTION"}
