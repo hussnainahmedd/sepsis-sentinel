@@ -231,13 +231,41 @@ class PatientSim:
 class VirtualHospital:
     status: str = "RUNNING"             # RUNNING / PAUSED
     mode: str = "STANDARD"              # STANDARD / EVENT_DEMO
-    minutes_per_tick: float = 2.0
+    minutes_per_tick: float = 10.0      # 120x with 5s ticks (10 sim-min per 5 real-sec)
     sim_now: datetime | None = None
     session_started_at: datetime | None = None
     patients: dict[str, PatientSim] = field(default_factory=dict)
     # Turnover bookkeeping (not persisted; rebuilt by seed/rehydrate).
     _free_beds: dict[str, datetime] = field(default_factory=dict)  # bed -> ready_at
     _next_display_seq: int = 1292
+
+    # Simulation speed presets: speed_multiplier -> minutes_per_tick
+    # With 5-second ticks: minutes_per_tick = (speed * 5) / 60
+    # 1x:   0.0833 min/tick (5 sim-sec per 5 real-sec)
+    # 120x: 10.0 min/tick (600 sim-sec per 5 real-sec)
+    # 240x: 20.0 min/tick (1200 sim-sec per 5 real-sec)
+    SPEED_PRESETS = {
+        1: 0.0833,
+        120: 10.0,
+        240: 20.0,
+    }
+
+    def set_speed(self, speed: int) -> bool:
+        """Set simulation speed. Returns True if valid speed."""
+        if speed not in self.SPEED_PRESETS:
+            return False
+        self.minutes_per_tick = self.SPEED_PRESETS[speed]
+        return True
+
+    def get_speed(self) -> int:
+        """Get current speed multiplier (1, 120, or 240)."""
+        for speed, mpt in self.SPEED_PRESETS.items():
+            if abs(self.minutes_per_tick - mpt) < 0.01:
+                return speed
+        # Fallback: calculate from minutes_per_tick
+        # speed = (minutes_per_tick * 60) / tick_seconds
+        # With tick_seconds=5: speed = minutes_per_tick * 12
+        return int(round(self.minutes_per_tick * 12))
     # Reset coordination with the background clinical loop (see
     # app/api/simulation.py reset/demo_start and app/main.py _engine_loop).
     # `resetting` makes the loop skip new passes during a wipe+reseed;
@@ -327,7 +355,7 @@ class VirtualHospital:
         """
         self.status = "RUNNING"
         self.mode = "STANDARD"
-        self.minutes_per_tick = 2.0
+        self.minutes_per_tick = 10.0  # 120x default (10 sim-min per 5 real-sec tick)
         self.patients = {}
         self._free_beds = {}
 

@@ -76,7 +76,8 @@ def sim_status_payload() -> dict:
     return {
         "status": hospital.status,
         "mode": hospital.mode,
-        "speed_multiplier": hospital.minutes_per_tick,
+        "speed_multiplier": hospital.get_speed(),
+        "minutes_per_tick": hospital.minutes_per_tick,
         "sim_time": hospital.sim_now,
         "session_started_at": hospital.session_started_at,
         "patient_count": len(hospital.patients),
@@ -168,6 +169,36 @@ async def resume(session: Session = Depends(get_session)):
     session.commit()
     await _broadcast_status()
     return sim_status_payload()
+
+
+@router.post("/speed/{speed}", dependencies=[Depends(require_demo_token)])
+@limiter.limit("10/minute")
+async def set_speed(request: Request, speed: int,
+                   session: Session = Depends(get_session)):
+    """Set simulation speed (1, 120, or 240). Operator-authorized.
+
+    - 1x: Real-time (0.0833 sim-min per 5s tick)
+    - 120x: 10 sim-min per 5s tick (1 real sec = 2 sim-min)
+    - 240x: 20 sim-min per 5s tick (1 real sec = 4 sim-min)
+
+    Does not reset patients or historical data. Speed change is logged
+    in audit trail.
+    """
+    if speed not in (1, 120, 240):
+        raise HTTPException(status_code=400,
+                          detail="Speed must be 1, 120, or 240")
+    old_speed = hospital.get_speed()
+    if not hospital.set_speed(speed):
+        raise HTTPException(status_code=400, detail="Invalid speed")
+    write_audit(session, "SPEED_CHANGED", hospital.sim_now,
+                metadata={"old_speed": old_speed,
+                         "new_speed": speed,
+                         "minutes_per_tick": hospital.minutes_per_tick})
+    session.commit()
+    await _broadcast_status()
+    return {"speed": speed,
+            "minutes_per_tick": hospital.minutes_per_tick,
+            "status": "updated"}
 
 
 async def _broadcast_reset() -> None:

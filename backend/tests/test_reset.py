@@ -163,6 +163,10 @@ def _stub_hospital(**overrides):
         session_started_at = None
         patients = {}
 
+        def get_speed(self):
+            # Stub for sim_status_payload(); 2.0 min/tick = 24x
+            return 24
+
     stub = StubHospital()
     for k, v in overrides.items():
         setattr(stub, k, v)

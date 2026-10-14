@@ -174,6 +174,10 @@ export const api = {
   simStart: () => req<SimStatus>("/api/v1/simulation/start", { method: "POST" }),
   simPause: () => req<SimStatus>("/api/v1/simulation/pause", { method: "POST" }),
   simResume: () => req<SimStatus>("/api/v1/simulation/resume", { method: "POST" }),
+  /** Set simulation speed (1, 120, or 240). Operator-authorized.
+   * 1x: real-time, 120x: 1 real sec = 2 sim-min, 240x: 1 real sec = 4 sim-min. */
+  setSpeed: (speed: number) =>
+    protectedReq(`/api/v1/simulation/speed/${speed}`, { method: "POST" }),
   simReset: () => protectedReq<ResetAccepted>("/api/v1/simulation/reset", { method: "POST" }),
   demoStart: () => protectedReq<ResetAccepted>("/api/v1/simulation/demo/start", { method: "POST" }),
   demoStop: () => req<SimStatus>("/api/v1/simulation/demo/stop", { method: "POST" }),
