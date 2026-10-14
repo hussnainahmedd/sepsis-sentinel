@@ -69,6 +69,12 @@ export class DemoAccessDeniedError extends Error {
     this.name = "DemoAccessDeniedError";
   }
 }
+export class DemoResetDisabledError extends Error {
+  constructor() {
+    super("Database reset is disabled to protect data.");
+    this.name = "DemoResetDisabledError";
+  }
+}
 export class DemoRequestFailedError extends Error {
   constructor() {
     super("Demo action failed.");
@@ -116,7 +122,8 @@ async function protectedReq<T>(path: string, init: RequestInit = {}): Promise<T>
   } catch {
     throw new DemoRequestFailedError();
   }
-  if (res.status === 401 || res.status === 403) throw new DemoAccessDeniedError();
+  if (res.status === 401) throw new DemoAccessDeniedError();
+  if (res.status === 403) throw new DemoResetDisabledError();
   if (res.status === 409) throw new DemoResetConflictError();
   if (res.status >= 500) throw new DemoServerError();
   if (!res.ok) throw new DemoRequestFailedError();
@@ -130,6 +137,8 @@ export function demoErrorMessage(err: unknown): string {
     return "Demo access token required. Enter it in System → Demo Access to use demo controls.";
   if (err instanceof DemoAccessDeniedError)
     return "Demo access token was rejected. Check the token in System → Demo Access.";
+  if (err instanceof DemoResetDisabledError)
+    return "Database reset is disabled to protect historical data. Use Start/End Demo for safe demonstrations.";
   if (err instanceof DemoServerError)
     return "The backend failed to complete the action. Check the server logs and try again.";
   if (err instanceof DemoResetConflictError)

@@ -23,13 +23,30 @@ def test_schedule_reset_blocked_when_disabled(monkeypatch):
 
 
 def test_demo_start_returns_403_when_disabled(monkeypatch):
-    """POST /demo/start returns 403 when safeguard is active."""
+    """POST /demo/start is now non-destructive and does NOT require reset protection.
+    
+    This test verifies the new safe behavior: /demo/start succeeds (200)
+    even when ALLOW_DEMO_RESET=false, because it no longer wipes data.
+    The 403 protection now only applies to /reset.
+    """
     monkeypatch.setattr(sim_api.settings, "allow_demo_reset", False)
-    # Need demo token to get past auth to the safeguard check
     monkeypatch.setattr(sim_api.settings, "demo_token", "test-token")
     client = TestClient(app)
     resp = client.post(
         "/api/v1/simulation/demo/start",
+        headers={"X-Demo-Token": "test-token"},
+    )
+    # 200 (safe mode) — NOT 403, because /demo/start no longer deletes data
+    assert resp.status_code == 200
+
+
+def test_reset_returns_403_when_disabled(monkeypatch):
+    """POST /reset returns 403 when safeguard is active."""
+    monkeypatch.setattr(sim_api.settings, "allow_demo_reset", False)
+    monkeypatch.setattr(sim_api.settings, "demo_token", "test-token")
+    client = TestClient(app)
+    resp = client.post(
+        "/api/v1/simulation/reset",
         headers={"X-Demo-Token": "test-token"},
     )
     # 403 from safeguard (not 401 from auth)

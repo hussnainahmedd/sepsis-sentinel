@@ -3,6 +3,7 @@ import {
   api,
   DemoAccessDeniedError,
   DemoRequestFailedError,
+  DemoResetDisabledError,
   DemoServerError,
   DemoTokenRequiredError,
   demoErrorMessage,
@@ -114,9 +115,18 @@ describe("protected demo-control requests", () => {
     );
   });
 
-  it("F. 403 surfaces authorization feedback", async () => {
+  it("F. 403 surfaces reset-disabled feedback", async () => {
+    setDemoToken("tok");
+    vi.stubGlobal("fetch", mockFetch(403, { detail: "reset disabled" }));
+    await expect(api.deteriorate("P-1047")).rejects.toBeInstanceOf(
+      DemoResetDisabledError,
+    );
+    expect(demoErrorMessage(new DemoResetDisabledError())).toContain("disabled");
+  });
+
+  it("F2. 401 surfaces authorization feedback", async () => {
     setDemoToken("wrong");
-    vi.stubGlobal("fetch", mockFetch(403, { detail: "forbidden" }));
+    vi.stubGlobal("fetch", mockFetch(401, { detail: "unauthorized" }));
     await expect(api.deteriorate("P-1047")).rejects.toBeInstanceOf(
       DemoAccessDeniedError,
     );
