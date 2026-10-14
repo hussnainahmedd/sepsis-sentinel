@@ -480,8 +480,8 @@ async def deteriorate_accelerated(request: Request, patient_id: str,
     """One-click accelerated simulated deterioration for evaluation demos.
 
     Works from STANDARD or EVENT_DEMO mode without requiring Start Demo.
-    Uses a 15-simulated-minute accelerated scenario for visible results
-    within 15-30 real seconds at 120x speed.
+    Uses a 60-simulated-minute accelerated scenario for visible results
+    within 15-30 real seconds at 120x/240x speed.
 
     This is a SIMULATED TEST ACTION — the scenario, timing, and labeling
     make clear this is a demonstration control, not a clinical prediction.
@@ -502,7 +502,7 @@ async def deteriorate_accelerated(request: Request, patient_id: str,
                     patient_id=patient.id,
                     metadata={"scenario": "rapid_deterioration",
                               "accelerated": True,
-                              "duration_min": 15.0,
+                              "duration_min": 60.0,
                               "triggered_by": "demo_control",
                               "label": "SIMULATED TEST ACTION"})
         session.commit()
@@ -510,6 +510,6 @@ async def deteriorate_accelerated(request: Request, patient_id: str,
     return {"patient_id": patient_id.upper(),
             "scenario": "rapid_deterioration",
             "accelerated": True,
-            "duration_min": 15.0,
+            "duration_min": 60.0,
             "status": "triggered",
             "label": "SIMULATED TEST ACTION"}

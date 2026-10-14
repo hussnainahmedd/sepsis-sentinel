@@ -235,12 +235,12 @@ export default function PatientDetail() {
                   setDetBusy(false);
                 }
               }}
-              title="Simulated test action: trigger accelerated deterioration for this patient (15 simulated minutes)"
+              title="Simulated test action: trigger accelerated deterioration for this patient (60 simulated minutes)"
             >
               <Zap size={14} /> Simulate Deterioration
             </Button>
             <p className="text-xs text-muted-foreground mt-1">
-              SIMULATED TEST ACTION — Accelerated 15-min scenario for demonstration.
+              SIMULATED TEST ACTION — Accelerated 60-min scenario for demonstration.
             </p>
           </div>
         </div>

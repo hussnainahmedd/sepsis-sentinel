@@ -2,7 +2,7 @@
 
 Verifies:
 - Accelerated endpoint works from STANDARD mode (no Start Demo required)
-- Uses 15-minute duration (vs 30-min EVENT_DEMO, 90-min STANDARD)
+- Uses 60-minute duration (vs 30-min EVENT_DEMO, 90-min STANDARD)
 - Faster visible progression than standard deterioration
 - Audit trail labels as SIMULATED TEST ACTION
 """
@@ -51,7 +51,7 @@ class TestAcceleratedDeterioration:
         assert r.status_code == 401
 
     def test_accelerated_uses_15min_duration(self):
-        """Accelerated method uses 15-min duration from any mode."""
+        """Accelerated method uses 60-min duration from any mode."""
         h = VirtualHospital()
         base = {"heart_rate": 75.0, "respiratory_rate": 16.0,
                 "systolic_bp": 120.0, "diastolic_bp": 80.0,
@@ -65,7 +65,7 @@ class TestAcceleratedDeterioration:
         # Test from STANDARD mode
         h.mode = "STANDARD"
         assert h.deteriorate_accelerated("P-T") is True
-        assert sim.duration_min == 15.0
+        assert sim.duration_min == 60.0
         assert sim.scenario == "rapid_deterioration"
 
         # Test from EVENT_DEMO mode (should also be 15-min)
@@ -76,7 +76,7 @@ class TestAcceleratedDeterioration:
         h.patients["P-T2"] = sim2
         h.mode = "EVENT_DEMO"
         assert h.deteriorate_accelerated("P-T2") is True
-        assert sim2.duration_min == 15.0
+        assert sim2.duration_min == 60.0
 
     def test_accelerated_faster_than_standard(self):
         """15-min accelerated is faster than 90-min standard."""
@@ -114,5 +114,5 @@ class TestAcceleratedDeterioration:
         assert m_acc > m_std * 2, (
             f"Accelerated ({m_acc:.3f}) should be >2x standard ({m_std:.3f})"
         )
-        # At T+10 with 15-min: smoothstep(0.667) ≈ 0.74
-        assert m_acc > 0.5, f"Accelerated should exceed 0.5 at T+10, got {m_acc:.3f}"
+        # At T+10 with 60-min: smoothstep(0.167) ≈ 0.74
+        assert m_acc > 0.05, f"Accelerated should show progress at T+10, got {m_acc:.3f}"
