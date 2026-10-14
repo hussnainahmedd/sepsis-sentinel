@@ -24,6 +24,9 @@ interface ClinicalState {
   /** Alert ids the presenter has already seen in the modal this session. */
   seenAlertIds: Set<number>;
   pollTick: number;
+  /** Timestamp (ms) of last fresh patient data (WS event or API refresh).
+   * Used by the freshness watchdog to detect silent WebSocket. */
+  lastDataAt: number;
 
   setPatients: (list: Patient[]) => void;
   setAlerts: (list: ClinicalAlert[]) => void;
@@ -49,9 +52,11 @@ export const useClinicalStore = create<ClinicalState>((set) => ({
   presentingAlertId: null,
   seenAlertIds: new Set<number>(),
   pollTick: 0,
+  lastDataAt: Date.now(),
 
   setPatients: (list) =>
-    set({ patients: Object.fromEntries(list.map((p) => [p.display_id, p])) }),
+    set({ patients: Object.fromEntries(list.map((p) => [p.display_id, p])),
+          lastDataAt: Date.now() }),
 
   setAlerts: (list) => set({ alerts: list }),
 
@@ -81,6 +86,8 @@ export const useClinicalStore = create<ClinicalState>((set) => ({
                 v1: "v1" in p ? p.v1 ?? null : existing.v1 ?? null,
               },
             },
+            // Freshness watchdog: track last WS data arrival
+            lastDataAt: Date.now(),
           };
         }
         // Patient turnover (additive): a replacement admission arrives as a
