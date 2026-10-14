@@ -138,11 +138,23 @@ async def lifespan(app: FastAPI):
                 simulation_api.bootstrap(session)
     finally:
         session.close()
-    task = asyncio.create_task(_engine_loop())
+    # SIMULATION_ENABLED=false: Skip background worker for standby backends.
+    # Prevents duplicate simulation writers against production database.
+    from app.core.config import settings as app_settings
+    task = None
+    if app_settings.simulation.enabled:
+        task = asyncio.create_task(_engine_loop())
+    else:
+        import logging
+        logging.getLogger("sepsis.engine").warning(
+            "SIMULATION_ENABLED=false: background simulation worker disabled. "
+            "This backend will serve API/WebSocket but not generate new observations."
+        )
     try:
         yield
     finally:
-        task.cancel()
+        if task is not None:
+            task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
 

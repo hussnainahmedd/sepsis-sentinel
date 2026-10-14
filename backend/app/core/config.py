@@ -56,6 +56,13 @@ class SimulationConfig:
     backfill_step_minutes: float = 5.0
     lab_interval_minutes: float = 120.0   # labs are infrequent, like real wards
     patient_count: int = 24
+    # SIMULATION_ENABLED: Set to "false" to disable the background simulation
+    # worker. Useful for preparing a standby backend without creating a
+    # duplicate simulation writer against the production database.
+    # Default: "true" (existing behavior preserved).
+    enabled: bool = field(
+        default_factory=lambda: os.getenv("SIMULATION_ENABLED", "true").lower() != "false"
+    )
 
 
 MODEL_VERSION = "DEMO-RISK-v1"
