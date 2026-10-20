@@ -4,6 +4,7 @@ import { BellRing, Pause, Play, Zap } from "lucide-react";
 import { useClinicalStore, sortPatients } from "../stores/clinicalStore";
 import { api, demoErrorMessage } from "../services/api";
 import { PipelineStrip } from "../components/PipelineStrip";
+import { CameraAlertBanner } from "../components/CameraAlerts";
 import { selectShowcasePatient } from "../utils/demoPatient";
 import { GroupedPatientCards } from "../components/PatientCards";
 import { V1Badge } from "../components/V1Status";
@@ -17,6 +18,7 @@ const UNITS = ["All Units", "ICU", "Emergency", "Medical Ward"];
 export default function CommandCenter() {
   const patients = useClinicalStore((s) => s.patients);
   const alerts = useClinicalStore((s) => s.alerts);
+  const cameraAlerts = useClinicalStore((s) => s.cameraAlerts);
   const sim = useClinicalStore((s) => s.sim);
   const navigate = useNavigate();
   const [unit, setUnit] = useState("All Units");
@@ -85,6 +87,9 @@ export default function CommandCenter() {
           {sim?.status === "RUNNING" ? "Monitoring active" : "Simulation paused"} · DEMO-RISK-v1
         </p>
       </div>
+
+      {/* Stage 3: active camera-channel alerts (CAMERA_OCR) */}
+      <CameraAlertBanner alerts={cameraAlerts} />
 
       {/* summary — computed from live backend state */}
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">

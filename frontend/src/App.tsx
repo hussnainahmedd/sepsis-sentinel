@@ -8,6 +8,9 @@ import { useClinicalStore } from "./stores/clinicalStore";
 import { Sidebar, MobileNav } from "./layout/Sidebar";
 import { Topbar } from "./layout/Topbar";
 import { CriticalAlertModal } from "./components/CriticalAlertModal";
+import {
+  CameraAlertModal, useCameraAlarmSync,
+} from "./components/CameraAlerts";
 import { Skeleton } from "./components/ui";
 import CommandCenter from "./pages/CommandCenter";
 import Patients from "./pages/Patients";
@@ -192,6 +195,7 @@ export default function App() {
 
 function AppShell() {
   useBootstrap();
+  useCameraAlarmSync();
   const loaded = useClinicalStore((s) => s.loaded);
   const loadError = useClinicalStore((s) => s.loadError);
   const location = useLocation();
@@ -220,6 +224,7 @@ function AppShell() {
           </Routes>
         )}
         <CriticalAlertModal />
+        <CameraAlertModal />
       </>
     );
   }
@@ -275,6 +280,7 @@ function AppShell() {
       </div>
     </div>
     <CriticalAlertModal />
+    <CameraAlertModal />
     </>
   );
 }

@@ -6,6 +6,7 @@ import { useClinicalStore } from "../stores/clinicalStore";
 import type { Observation, RiskPoint, TimelineEvent } from "../types/contracts";
 import { RiskTrajectoryChart, VitalChart } from "../components/charts";
 import { BedsideMonitor, topActiveAlert } from "../components/BedsideMonitor";
+import { CameraPanel } from "../components/CameraAlerts";
 import { ExplainPanel } from "../components/ExplainPanel";
 import { DualRiskNote } from "../components/DualRiskNote";
 import { V1Panel } from "../components/V1Status";
@@ -68,6 +69,9 @@ export default function PatientDetail() {
   const connected = useClinicalStore((s) => s.connected);
   const lastDataAt = useClinicalStore((s) => s.lastDataAt);
   const alerts = useClinicalStore((s) => s.alerts);
+  const cameraReading = useClinicalStore(
+    (s) => (id ? s.cameraByPatient[id] : undefined));
+  const cameraAlerts = useClinicalStore((s) => s.cameraAlerts);
   const loaded = useClinicalStore((s) => s.loaded);
   const loadError = useClinicalStore((s) => s.loadError);
 
@@ -103,6 +107,23 @@ export default function PatientDetail() {
       cancelled = true;
     };
   }, [id, hours, patient?.risk_level, pollTick]);
+
+  // Stage 3: seed the camera panel from the status endpoint; live
+  // camera.reading WS events keep it fresh after that. Fail-soft: a
+  // backend without camera endpoints leaves the panel UNAVAILABLE.
+  const setCameraReading = useClinicalStore((s) => s.setCameraReading);
+  useEffect(() => {
+    if (!id) return;
+    let cancelled = false;
+    api.cameraStatus(id)
+      .then((reading) => {
+        if (!cancelled) setCameraReading(id, reading);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [id, pollTick, setCameraReading]);
 
   const latestByType = useMemo(() => {
     const map = new Map<string, Observation>();
@@ -346,6 +367,13 @@ export default function PatientDetail() {
       ) : (
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
         <div className="space-y-4">
+          {/* Stage 3: camera OCR channel (parallel, never overwrites
+              the simulator vitals shown elsewhere on this page) */}
+          <CameraPanel
+            reading={cameraReading ?? null}
+            alerts={cameraAlerts.filter(
+              (a) => a.patient_id === patient.display_id)}
+          />
           {/* risk trajectory */}
           <section className="panel p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">

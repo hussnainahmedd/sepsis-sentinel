@@ -26,3 +26,15 @@ class CameraReadError(CameraError):
     connection checker tolerates a bounded number in a row before
     declaring the feed lost.
     """
+
+
+class OcrError(CameraError):
+    """Base class for OCR pipeline failures (Stage 3)."""
+
+
+class OcrUnavailableError(OcrError):
+    """The Tesseract OCR binary is not installed or not on PATH.
+
+    The agent never falls back to guessing readings when OCR is
+    unavailable — it fails loudly with installation instructions.
+    """

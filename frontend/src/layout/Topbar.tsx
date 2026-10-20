@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Bell, ChevronRight, Search, Wifi, WifiOff } from "lucide-react";
 import { useClinicalStore } from "../stores/clinicalStore";
+import { AlarmSoundToggle } from "../components/CameraAlerts";
 import { fmtClock } from "../utils/format";
 import { RiskBadge } from "../components/ui";
 import { cn } from "../utils/cn";
@@ -221,6 +222,8 @@ export function Topbar() {
 
         {/* ═══ RIGHT · clock instrument + notifications ═══ */}
         <div className="flex items-center gap-2.5 justify-self-end">
+          {/* Stage 3: audible camera-alarm arming (browser gesture) */}
+          <AlarmSoundToggle />
           {/* signature clock module — dark instrument panel */}
           <div
             className="hidden rounded-lg bg-stone-900 px-4 py-1.5 shadow-[0_2px_8px_rgba(0,0,0,0.15)] sm:block"

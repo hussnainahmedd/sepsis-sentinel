@@ -1,6 +1,7 @@
 import type {
-  Analytics, ClinicalAlert, DashboardSummary, HealthStatus, Observation, Patient,
-  ResetAccepted, ResetStatus, RiskPoint, SimStatus, SystemStatus, TimelineEvent,
+  Analytics, CameraAlert, CameraReading, ClinicalAlert, DashboardSummary,
+  HealthStatus, Observation, Patient, ResetAccepted, ResetStatus, RiskPoint,
+  SimStatus, SystemStatus, TimelineEvent,
 } from "../types/contracts";
 import { getDemoToken } from "./demoToken";
 
@@ -159,6 +160,24 @@ export const api = {
     req<ClinicalAlert[]>(`/api/v1/alerts${status ? `?status=${status}` : ""}`),
   acknowledge: (id: number, actor = "Demo Clinician") =>
     protectedReq<ClinicalAlert>(`/api/v1/alerts/${id}/acknowledge`, {
+      method: "POST", body: JSON.stringify({ actor }),
+    }),
+  /** Stage 3 camera channel (parallel CAMERA_OCR alerts). */
+  cameraAlerts: () =>
+    req<{ alerts: CameraAlert[] }>("/api/v1/camera/alerts")
+      .then((r) => r.alerts),
+  cameraStatus: (patientId: string) =>
+    req<CameraReading>(`/api/v1/camera/status/${patientId}`),
+  cameraAcknowledge: (id: string, actor = "Demo Clinician") =>
+    protectedReq<CameraAlert>(`/api/v1/camera/alerts/${id}/acknowledge`, {
+      method: "POST", body: JSON.stringify({ actor }),
+    }),
+  cameraSilence: (id: string, actor = "Demo Clinician") =>
+    protectedReq<CameraAlert>(`/api/v1/camera/alerts/${id}/silence`, {
+      method: "POST", body: JSON.stringify({ actor }),
+    }),
+  cameraResolve: (id: string, actor = "Demo Clinician") =>
+    protectedReq<CameraAlert>(`/api/v1/camera/alerts/${id}/resolve`, {
       method: "POST", body: JSON.stringify({ actor }),
     }),
   escalate: (id: number, actor = "Demo Clinician") =>
