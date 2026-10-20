@@ -156,8 +156,8 @@ async def lifespan(app: FastAPI):
     finally:
         if task is not None:
             task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
 
 
 app = FastAPI(
