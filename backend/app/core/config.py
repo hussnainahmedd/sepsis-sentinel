@@ -95,6 +95,15 @@ class Settings:
             "DATABASE_URL", "sqlite:///./sepsis_sentinel.db"
         )
     )
+    # Optional PostgreSQL schema isolation (staging-in-production-
+    # project mode). When DB_SCHEMA is set (e.g. "staging"), ALL
+    # tables, ORM queries and raw-SQL reads resolve inside that
+    # schema instead of "public" — see app/database/db.py. Unset
+    # (production, local dev, tests) = historical behavior, the
+    # "public" schema, byte-identical SQL.
+    db_schema: str | None = field(
+        default_factory=lambda: os.getenv("DB_SCHEMA", "").strip() or None
+    )
     cors_origins: list[str] = field(default_factory=lambda: _cors_origins())
     # Demo write-guard. When set, destructive demo endpoints require the
     # token (X-Demo-Token header or Bearer). Unset = open (local dev only).
