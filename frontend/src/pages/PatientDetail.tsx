@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, FlaskConical, Zap } from "lucide-react";
+import { ArrowLeft, FlaskConical, Monitor, Zap } from "lucide-react";
 import { api, demoErrorMessage } from "../services/api";
 import { useClinicalStore } from "../stores/clinicalStore";
 import type { Observation, RiskPoint, TimelineEvent } from "../types/contracts";
 import { RiskTrajectoryChart, VitalChart } from "../components/charts";
+import { BedsideMonitor, topActiveAlert } from "../components/BedsideMonitor";
 import { ExplainPanel } from "../components/ExplainPanel";
 import { DualRiskNote } from "../components/DualRiskNote";
 import { V1Panel } from "../components/V1Status";
@@ -63,7 +64,11 @@ export default function PatientDetail() {
   const patient = useClinicalStore((s) => (id ? s.patients[id] : undefined));
   const simTime = useClinicalStore((s) => s.sim?.sim_time ?? null);
   const pollTick = useClinicalStore((s) => s.pollTick);
+  const connected = useClinicalStore((s) => s.connected);
+  const lastDataAt = useClinicalStore((s) => s.lastDataAt);
+  const alerts = useClinicalStore((s) => s.alerts);
 
+  const [tab, setTab] = useState<"overview" | "monitor">("overview");
   const [hours, setHours] = useState(6);
   const [riskHistory, setRiskHistory] = useState<RiskPoint[]>([]);
   const [observations, setObservations] = useState<Observation[]>([]);
@@ -277,6 +282,55 @@ export default function PatientDetail() {
         </div>
       </section>
 
+      {/* view tabs: overview / bedside monitor */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1" role="tablist" aria-label="Patient view">
+          <button
+            role="tab"
+            aria-selected={tab === "overview"}
+            onClick={() => setTab("overview")}
+            className={cn(
+              "rounded-lg px-3 py-1.5 text-[13px] font-medium",
+              tab === "overview"
+                ? "bg-ink-750 text-fog-100"
+                : "text-fog-400 hover:text-fog-100",
+            )}
+          >
+            Overview
+          </button>
+          <button
+            role="tab"
+            aria-selected={tab === "monitor"}
+            onClick={() => setTab("monitor")}
+            className={cn(
+              "rounded-lg px-3 py-1.5 text-[13px] font-medium",
+              tab === "monitor"
+                ? "bg-ink-750 text-fog-100"
+                : "text-fog-400 hover:text-fog-100",
+            )}
+          >
+            Bedside Monitor
+          </button>
+        </div>
+        {tab === "monitor" && (
+          <Link
+            to={`/patients/${patient.display_id}/monitor`}
+            className="inline-flex items-center gap-1.5 text-[13px] font-medium text-clinical-400 hover:text-clinical-300"
+          >
+            <Monitor size={14} /> Open full-screen monitor
+          </Link>
+        )}
+      </div>
+
+      {tab === "monitor" ? (
+        <BedsideMonitor
+          patient={patient}
+          simTime={simTime}
+          connected={connected}
+          stale={!connected || Date.now() - lastDataAt > 90_000}
+          activeAlert={topActiveAlert(alerts, patient.display_id)}
+        />
+      ) : (
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
         <div className="space-y-4">
           {/* risk trajectory */}
@@ -392,6 +446,7 @@ export default function PatientDetail() {
           </section>
         </div>
       </div>
+      )}
     </div>
   );
 }

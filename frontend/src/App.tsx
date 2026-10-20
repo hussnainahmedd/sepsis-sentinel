@@ -12,6 +12,7 @@ import { Skeleton } from "./components/ui";
 import CommandCenter from "./pages/CommandCenter";
 import Patients from "./pages/Patients";
 import PatientDetail from "./pages/PatientDetail";
+import MonitorPage from "./pages/MonitorPage";
 import Alerts from "./pages/Alerts";
 import Analytics from "./pages/Analytics";
 import Integration from "./pages/Integration";
@@ -199,6 +200,29 @@ function AppShell() {
   // on slow snapshot queries.
   const isDiagnostics = location.pathname === "/diagnostics";
   const ready = loaded || isDiagnostics;
+
+  // The full-screen bedside monitor renders OUTSIDE the app shell (no
+  // sidebar/topbar) so it can fill a laptop screen for the camera
+  // demonstration. It still needs the bootstrapped store, so it waits
+  // for `loaded` like every other page.
+  const isMonitor = /^\/patients\/[^/]+\/monitor$/.test(location.pathname);
+  if (isMonitor) {
+    return (
+      <>
+        {!loaded ? (
+          <div className="flex min-h-screen items-center justify-center bg-black">
+            <BootScreen />
+          </div>
+        ) : (
+          <Routes>
+            <Route path="/patients/:id/monitor" element={<MonitorPage />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        )}
+        <CriticalAlertModal />
+      </>
+    );
+  }
 
   return (
     <>
