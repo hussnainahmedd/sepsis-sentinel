@@ -126,9 +126,25 @@ class Settings:
     # suite, an unattended demo box) may set MONITORING_BOOT_STATE=
     # running. Once any session exists, the persisted state wins and
     # this value is ignored.
+    #
+    # It doubles as the RESTART RECOVERY POLICY: with the default
+    # ("standby"), a backend restart closes any session a previous
+    # process left open and boots in STANDBY (see
+    # monitoring.reconcile_on_boot). MONITORING_BOOT_STATE=running
+    # is the explicit opt-in policy under which a persisted open
+    # session resumes automatically after a restart.
     monitoring_boot_state: str = field(
         default_factory=lambda: os.getenv(
             "MONITORING_BOOT_STATE", "standby").strip().lower()
+    )
+    # Retention safeguard: hard cap on total stored observations.
+    # When the cap is reached the worker auto-stops monitoring
+    # (audited, reason "retention_cap") instead of growing the
+    # database without bound. 0 = no cap (default). Set via
+    # MONITORING_MAX_OBSERVATIONS.
+    monitoring_max_observations: int = field(
+        default_factory=lambda: int(
+            os.getenv("MONITORING_MAX_OBSERVATIONS", "0") or 0)
     )
 
     def __post_init__(self):

@@ -15,6 +15,7 @@ from app.models.tables import (Alert, AuditLog, Observation, Patient,
                                RiskPrediction, SimulationSession,
                                V1HourlyPrediction)
 from app.services import clinical_loop
+from app.services import monitoring as monitoring_svc
 from app.services.audit import write_audit
 from app.simulator.engine import hospital
 from app.websocket.manager import manager
@@ -381,15 +382,28 @@ async def _schedule_reset(kind: str, audit_event: str | None,
     return {"accepted": True, "state": RESET_RUNNING}
 
 
+def _require_monitoring(session: Session) -> None:
+    """Write-generating operator controls (reset, demo start,
+    deterioration) may only run inside an ACTIVE monitoring
+    session. In STANDBY they answer 409 — no endpoint may bypass
+    the backend's active-session state to create data."""
+    if not monitoring_svc.is_running(session):
+        raise HTTPException(
+            status_code=409,
+            detail="Monitoring is in STANDBY — start monitoring "
+                   "before using this control.")
+
+
 @router.post("/reset", dependencies=[Depends(require_demo_token)], status_code=202)
 @limiter.limit("20/minute")
-async def reset(request: Request):
+async def reset(request: Request, session: Session = Depends(get_session)):
     """Full deterministic reset: wipe, reseed, regenerate history.
 
     Returns 202 immediately; the reset runs in the background. Poll
     GET /api/v1/simulation/reset/status until completed/failed.
     Concurrent requests get 409 while a reset is running.
     """
+    _require_monitoring(session)
     was_mode = hospital.mode
     speed = hospital.minutes_per_tick
     # Configure before scheduling so the worker records the intended mode.
@@ -427,6 +441,7 @@ async def demo_start(request: Request, session: Session = Depends(get_session)):
     Idempotent: repeated calls while already in EVENT_DEMO mode return
     the current status without side effects.
     """
+    _require_monitoring(session)
     # Idempotency: already in demo mode → return status, no changes
     if hospital.mode == "EVENT_DEMO":
         return sim_status_payload()
@@ -469,6 +484,7 @@ async def demo_stop(session: Session = Depends(get_session)):
 @limiter.limit("20/minute")
 async def deteriorate(request: Request, patient_id: str,
                       session: Session = Depends(get_session)):
+    _require_monitoring(session)
     sim = hospital.patients.get(patient_id.upper())
     if sim is None:
         raise HTTPException(status_code=404, detail="Patient not found")
@@ -504,6 +520,7 @@ async def deteriorate_accelerated(request: Request, patient_id: str,
     This is a SIMULATED TEST ACTION — the scenario, timing, and labeling
     make clear this is a demonstration control, not a clinical prediction.
     """
+    _require_monitoring(session)
     sim = hospital.patients.get(patient_id.upper())
     if sim is None:
         raise HTTPException(status_code=404, detail="Patient not found")

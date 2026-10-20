@@ -9,6 +9,7 @@ import { selectShowcasePatient } from "../utils/demoPatient";
 import { useResetFlow } from "../hooks/useResetFlow";
 import type { MonitoringState, SystemStatus } from "../types/contracts";
 import { Button, EmptyState, Skeleton } from "../components/ui";
+import { useMonitoringActions } from "../components/MonitoringControls";
 import { fmtClock } from "../utils/format";
 
 /** Demo Access: password-style token entry for protected demo controls.
@@ -140,9 +141,8 @@ export function MonitoringPanel({
   const storeMonitoring = useClinicalStore((s) => s.monitoring);
   const monitoring = state !== undefined ? state : storeMonitoring;
   const setMonitoring = useClinicalStore((s) => s.setMonitoring);
-  const [busy, setBusy] = useState(false);
-  const [confirmingStop, setConfirmingStop] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const { busy, confirmingStop, setConfirmingStop, notice, start, stop } =
+    useMonitoringActions();
 
   useEffect(() => {
     let cancelled = false;
@@ -154,21 +154,6 @@ export function MonitoringPanel({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  const act = async (fn: () => Promise<MonitoringState>, ok: string) => {
-    setBusy(true);
-    setNotice(null);
-    try {
-      const m = await fn();
-      setMonitoring(m);
-      setConfirmingStop(false);
-      setNotice(ok);
-    } catch (e) {
-      setNotice(`Failed: ${demoErrorMessage(e)}`);
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const running = monitoring?.state === "RUNNING";
   return (
@@ -245,8 +230,7 @@ export function MonitoringPanel({
           <Button
             variant="primary"
             disabled={busy || monitoring === null}
-            onClick={() => act(() => api.monitoringStart(),
-                               "Monitoring started.")}
+            onClick={start}
           >
             <Play size={14} /> Start Monitoring
           </Button>
@@ -268,8 +252,7 @@ export function MonitoringPanel({
             <Button
               variant="primary"
               disabled={busy}
-              onClick={() => act(() => api.monitoringStop(),
-                                 "Monitoring stopped — standby.")}
+              onClick={stop}
             >
               Confirm Stop
             </Button>

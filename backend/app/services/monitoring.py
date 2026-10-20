@@ -118,7 +118,8 @@ def start(session: Session, actor: str, *, speed: float,
         return current_state(session)
 
 
-def stop(session: Session, actor: str) -> dict:
+def stop(session: Session, actor: str,
+         reason: str | None = None) -> dict:
     """Close the open monitoring session (if any). Idempotent."""
     with _transition_lock:
         open_rec = _open_session(session)
@@ -127,7 +128,37 @@ def stop(session: Session, actor: str) -> dict:
         now = datetime.utcnow()
         open_rec.ended_at = now
         open_rec.status = "STOPPED"
+        metadata = {"session_id": open_rec.id}
+        if reason:
+            metadata["reason"] = reason
         write_audit(session, "MONITORING_STOPPED", now, actor=actor,
-                    metadata={"session_id": open_rec.id})
+                    metadata=metadata)
         session.commit()
         return current_state(session)
+
+
+def reconcile_on_boot(session: Session) -> str:
+    """Apply the restart policy and return the effective state.
+
+    Default policy (post-cleanup safety rule): a backend restart
+    NEVER resumes generation on its own — an open session left by
+    a previous process is closed (audited, reason
+    "backend_restart_default_standby") and the backend boots in
+    STANDBY until an operator explicitly starts monitoring.
+
+    The one exception is an explicitly configured recovery policy:
+    MONITORING_BOOT_STATE=running, under which a persisted open
+    session is honored and generation resumes (the pre-cleanup
+    behavior, retained as an operator opt-in only)."""
+    if settings.monitoring_boot_state == "running":
+        return current_state(session)["state"]
+    open_rec = _open_session(session)
+    if open_rec is not None:
+        now = datetime.utcnow()
+        open_rec.ended_at = now
+        open_rec.status = "STOPPED"
+        write_audit(session, "MONITORING_STOPPED", now, actor="system",
+                    metadata={"session_id": open_rec.id,
+                              "reason": "backend_restart_default_standby"})
+        session.commit()
+    return STANDBY

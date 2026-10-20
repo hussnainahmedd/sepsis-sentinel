@@ -1,10 +1,22 @@
 import os
 import sys
+import tempfile
 
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-os.environ.setdefault("DATABASE_URL", "sqlite:///./test_sepsis.db")
+# Fresh database per test session. The previous shared file DB
+# (test_sepsis.db) persisted across runs while its simulated clock
+# kept advancing, so roster patients were progressively discharged
+# by turnover and fixed-ID tests failed depending on how often the
+# suite had run before — a time bomb, not a product bug. A session
+# temp file makes every run start from the same seeded state.
+# (Subprocess boot tests pass their own DATABASE_URL and are
+# unaffected.)
+if "DATABASE_URL" not in os.environ:
+    _suite_db = os.path.join(tempfile.mkdtemp(prefix="sepsis-suite-"),
+                             "suite.db")
+    os.environ["DATABASE_URL"] = f"sqlite:///{_suite_db}"
 # Enable demo reset for tests that verify reset functionality.
 # The safeguard (ALLOW_DEMO_RESET=false by default) is tested separately.
 os.environ.setdefault("ALLOW_DEMO_RESET", "true")

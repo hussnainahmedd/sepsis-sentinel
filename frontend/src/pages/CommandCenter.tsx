@@ -5,6 +5,7 @@ import { useClinicalStore, sortPatients } from "../stores/clinicalStore";
 import { api, demoErrorMessage } from "../services/api";
 import { PipelineStrip } from "../components/PipelineStrip";
 import { CameraAlertBanner } from "../components/CameraAlerts";
+import { MonitoringControlCard } from "../components/MonitoringControls";
 import { selectShowcasePatient } from "../utils/demoPatient";
 import { GroupedPatientCards } from "../components/PatientCards";
 import { V1Badge } from "../components/V1Status";
@@ -87,6 +88,10 @@ export default function CommandCenter() {
           {sim?.status === "RUNNING" ? "Monitoring active" : "Simulation paused"} · DEMO-RISK-v1
         </p>
       </div>
+
+      {/* Master monitoring control — Start/Stop for ALL data
+          generation (persisted server-side; standby by default) */}
+      <MonitoringControlCard />
 
       {/* Stage 3: active camera-channel alerts (CAMERA_OCR) */}
       <CameraAlertBanner alerts={cameraAlerts} />

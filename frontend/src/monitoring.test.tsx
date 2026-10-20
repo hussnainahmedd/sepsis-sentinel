@@ -11,6 +11,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MonitoringPanel } from "./pages/SystemPage";
+import {
+  MonitoringControlCard, MonitoringStandbyBanner,
+} from "./components/MonitoringControls";
 import { CameraPanel } from "./components/CameraAlerts";
 import { useClinicalStore } from "./stores/clinicalStore";
 import type { MonitoringState } from "./types/contracts";
@@ -68,6 +71,57 @@ describe("MonitoringPanel", () => {
     expect(html).toContain("Last stopped");
     expect(html).toContain("no database growth");
     expect(html).toContain("never shown as normal");
+  });
+});
+
+describe("MonitoringControlCard (dashboard)", () => {
+  it("ACTIVE: status, elapsed, observations saved, stop", () => {
+    const active: MonitoringState = {
+      ...RUNNING, observations_saved: 1234,
+      retention_max_observations: 500000,
+    };
+    const html = renderToStaticMarkup(
+      <MonitoringControlCard state={active} />);
+    expect(html).toContain("MONITORING ACTIVE");
+    expect(html).toContain("Started:");
+    expect(html).toContain("Observations saved:");
+    expect(html).toContain("1,234");
+    expect(html).toContain("cap 500,000");
+    expect(html).toContain("Stop Monitoring");
+    expect(html).not.toContain("Start Monitoring");
+  });
+
+  it("STANDBY: start affordance + no-generation note", () => {
+    const html = renderToStaticMarkup(
+      <MonitoringControlCard state={STANDBY} />);
+    expect(html).toContain("STANDBY");
+    expect(html).toContain("Start Monitoring");
+    expect(html).toContain(
+      "No data is being generated or stored while in standby.");
+    expect(html).toContain("Last stopped:");
+  });
+
+  it("ERROR: unknown state is shown as an error, never standby", () => {
+    const html = renderToStaticMarkup(
+      <MonitoringControlCard state={null} />);
+    expect(html).toContain("STATUS ERROR");
+    expect(html).toContain("unknown, not assumed");
+  });
+});
+
+describe("MonitoringStandbyBanner (patient views)", () => {
+  it("renders in STANDBY with a start action", () => {
+    const html = renderToStaticMarkup(
+      <MonitoringStandbyBanner state={STANDBY} />);
+    expect(html).toContain("STANDBY — monitoring is stopped");
+    expect(html).toContain("Start Monitoring");
+    expect(html).toContain("Historical data below is preserved");
+  });
+
+  it("renders nothing while ACTIVE", () => {
+    const html = renderToStaticMarkup(
+      <MonitoringStandbyBanner state={RUNNING} />);
+    expect(html).toBe("");
   });
 });
 

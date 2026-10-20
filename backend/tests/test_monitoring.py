@@ -70,7 +70,15 @@ def test_status_reports_running_with_timestamps(client):
 
 
 def test_stop_then_start_cycle_is_audited(client):
-    client.post("/api/v1/monitoring/start", json={"actor": "test"})
+    # Drive a full cycle owned by THIS test: stop first (so the
+    # following start must open a fresh session), then start, then
+    # stop — both transitions must be in the audit log. (A bare
+    # start against an already-open session is idempotent and
+    # correctly writes nothing.)
+    client.post("/api/v1/monitoring/stop", json={"actor": "test"})
+    body = client.post("/api/v1/monitoring/start",
+                       json={"actor": "test-op"}).json()
+    assert body["state"] == "RUNNING"
     body = client.post("/api/v1/monitoring/stop",
                        json={"actor": "test-op"}).json()
     assert body["state"] == "STANDBY"
@@ -83,9 +91,7 @@ def test_stop_then_start_cycle_is_audited(client):
     finally:
         s.close()
     assert types == {"MONITORING_STARTED", "MONITORING_STOPPED"}
-    body = client.post("/api/v1/monitoring/start",
-                       json={"actor": "test-op"}).json()
-    assert body["state"] == "RUNNING"
+    client.post("/api/v1/monitoring/start", json={"actor": "test"})
 
 
 def test_double_start_is_idempotent(client):
@@ -155,6 +161,59 @@ def _camera_payload(patient_id: str):
     }
 
 
+def test_status_payload_includes_observation_count(client):
+    body = client.get("/api/v1/monitoring/status").json()
+    assert isinstance(body["observations_saved"], int)
+    assert body["observations_saved"] >= 0
+    assert "retention_max_observations" in body
+
+
+def test_write_generating_controls_gated_in_standby(client):
+    patient = _live_patient(client)
+    client.post("/api/v1/monitoring/stop", json={"actor": "test"})
+    r = client.post(f"/api/v1/simulation/deteriorate-accelerated/{patient}")
+    assert r.status_code == 409
+    r = client.post("/api/v1/simulation/demo/start", json={})
+    assert r.status_code == 409
+    r = client.post("/api/v1/simulation/reset", json={})
+    assert r.status_code == 409
+    # ...and the same controls work inside an active session.
+    client.post("/api/v1/monitoring/start", json={"actor": "test"})
+    r = client.post(f"/api/v1/simulation/deteriorate-accelerated/{patient}")
+    assert r.status_code == 200
+
+
+def test_retention_cap_auto_stops_monitoring(client):
+    from app.core.config import settings
+    client.post("/api/v1/monitoring/start", json={"actor": "test"})
+    _, obs_now = _counts()
+    # Cap already reached → the very next checked pass must stop
+    # monitoring (audited) rather than write one row more.
+    settings.monitoring_max_observations = max(obs_now, 1)
+    try:
+        deadline = time.time() + 25
+        state = None
+        while time.time() < deadline:
+            state = client.get("/api/v1/monitoring/status").json()
+            if state["state"] == "STANDBY":
+                break
+            time.sleep(0.8)
+        assert state is not None and state["state"] == "STANDBY"
+        s = SessionLocal()
+        try:
+            reasons = [
+                (r.event_metadata or {}).get("reason")
+                for r in s.query(AuditLog).filter(
+                    AuditLog.event_type == "MONITORING_STOPPED").all()
+            ]
+        finally:
+            s.close()
+        assert "retention_cap" in reasons
+    finally:
+        settings.monitoring_max_observations = 0
+        client.post("/api/v1/monitoring/start", json={"actor": "test"})
+
+
 def test_camera_ingest_blocked_in_standby(client):
     patient = _live_patient(client)
     client.post("/api/v1/monitoring/stop", json={"actor": "test"})
@@ -203,16 +262,20 @@ with TestClient(app) as c:
         c.post('/api/v1/monitoring/stop', json={'actor': 'boot-test'},
                headers=HDR)
         state = c.get('/api/v1/monitoring/status').json()
+    patients = len(c.get('/api/v1/patients').json())
     s = SessionLocal()
     obs = s.query(Observation).count()
     s.close()
-    print(state['state'], state['worker_running'], obs)
+    print(state['state'], state['worker_running'], obs, patients)
 """
 
 
-def _boot(db_path: Path, mode: str) -> tuple[str, bool, int]:
+def _boot(db_path: Path, mode: str,
+          boot_state: str | None = None) -> tuple[str, bool, int, int]:
     env = dict(os.environ)
     env.pop("MONITORING_BOOT_STATE", None)   # exercise the DEFAULT
+    if boot_state is not None:
+        env["MONITORING_BOOT_STATE"] = boot_state
     env["DATABASE_URL"] = f"sqlite:///{db_path}"
     env["DEMO_TOKEN"] = "boot-test-token"
     env["SIMULATION_TICK_SECONDS"] = "1"
@@ -221,25 +284,55 @@ def _boot(db_path: Path, mode: str) -> tuple[str, bool, int]:
         cwd=str(BACKEND_DIR), capture_output=True, text=True,
         timeout=180)
     assert proc.returncode == 0, proc.stderr[-2000:]
-    state, worker, obs = proc.stdout.strip().splitlines()[-1].split()
-    return state, worker == "True", int(obs)
+    state, worker, obs, patients = \
+        proc.stdout.strip().splitlines()[-1].split()
+    return state, worker == "True", int(obs), int(patients)
 
 
-def test_first_install_standby_and_restart_recovery(tmp_path):
+def test_first_install_standby_and_restart_policy(tmp_path):
     db = tmp_path / "mon.db"
     # First install: STANDBY by default, roster seeded, and ZERO
     # observations — no backfill burst, no generation.
-    state, worker, obs = _boot(db, "status")
+    state, worker, obs, patients = _boot(db, "status")
     assert state == "STANDBY" and worker is False and obs == 0
+    assert patients == 24
     # Operator starts monitoring; generation begins.
-    state, worker, obs = _boot(db, "start")
+    state, worker, obs, _ = _boot(db, "start")
     assert state == "RUNNING" and worker is True and obs > 0
-    # Restart with no operator action: the persisted RUNNING state
-    # recovers by itself (Render restart/redeploy case).
-    state, worker, obs2 = _boot(db, "status")
-    assert state == "RUNNING" and worker is True and obs2 >= obs
-    # Operator stops; a later restart stays in STANDBY.
-    state, worker, _ = _boot(db, "stop")
+    # DEFAULT restart policy: a restart NEVER resumes on its own.
+    # The open session is closed, history is preserved untouched,
+    # and no backfill appears.
+    state, worker, obs_after, patients = _boot(db, "status")
     assert state == "STANDBY" and worker is False
-    state, worker, _ = _boot(db, "status")
+    assert obs_after == obs and patients == 24
+    # Operator starts again after the restart.
+    state, worker, obs2, _ = _boot(db, "start")
+    assert state == "RUNNING" and worker is True and obs2 > obs_after
+    # APPROVED recovery policy (MONITORING_BOOT_STATE=running): the
+    # persisted open session IS honored across a restart.
+    state, worker, _, _ = _boot(db, "status", boot_state="running")
+    assert state == "RUNNING" and worker is True
+    # Stop persists as the final word.
+    state, worker, _, _ = _boot(db, "stop")
     assert state == "STANDBY" and worker is False
+
+
+def test_reset_shaped_database_boots_without_backfill(tmp_path):
+    """The post-cleanup production shape: 24 patients exist, every
+    data table is EMPTY. A restart must rehydrate read-only, keep
+    all 24 patients, write nothing, and stay in STANDBY."""
+    db = tmp_path / "reset.db"
+    # Boot 1 creates exactly that shape via the standby seed
+    # (patients only, zero observations by construction).
+    state, worker, obs, patients = _boot(db, "status")
+    assert (state, worker, obs, patients) == ("STANDBY", False, 0, 24)
+    # Boot 2 takes the populated-DB path (rehydrate).
+    state, worker, obs, patients = _boot(db, "status")
+    assert state == "STANDBY" and worker is False
+    assert obs == 0 and patients == 24
+    # Boot 3: starting from this shape generates fresh data only —
+    # no historical backfill appears (timestamps would still be
+    # few; the count after ~3 s of passes is small).
+    state, worker, obs, patients = _boot(db, "start")
+    assert state == "RUNNING" and worker is True
+    assert 0 < obs < 5000 and patients == 24

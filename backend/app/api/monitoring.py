@@ -34,6 +34,8 @@ class ActorIn(BaseModel):
 
 
 def _payload(session: Session) -> dict:
+    from app.core.config import settings
+    from app.models.tables import Observation
     state = monitoring.current_state(session)
     return {
         **state,
@@ -42,6 +44,13 @@ def _payload(session: Session) -> dict:
         "last_stopped_at": (state["last_stopped_at"].isoformat()
                             if state["last_stopped_at"] else None),
         "worker_running": worker_control.is_running(),
+        # Total stored observations (all channels). On the cleaned
+        # database this starts at 0 and grows only while a session
+        # is ACTIVE — the number the operator watches against the
+        # retention cap.
+        "observations_saved": session.query(Observation).count(),
+        "retention_max_observations":
+            settings.monitoring_max_observations,
         "prototype": "Research Prototype — Not for Clinical Use",
     }
 
@@ -66,6 +75,20 @@ def get_status(session: Session = Depends(get_session)):
 @limiter.limit("30/minute")
 async def start_monitoring(request: Request, payload: ActorIn,
                            session: Session = Depends(get_session)):
+    # If the in-memory hospital is empty (e.g. boot-time rehydrate
+    # failed, or this process never loaded state), retry the
+    # READ-ONLY rehydrate now. Starting against an empty engine
+    # would silently generate nothing — refuse instead.
+    if not hospital.patients:
+        try:
+            hospital.rehydrate(session)
+        except Exception:
+            from fastapi import HTTPException
+            raise HTTPException(
+                status_code=503,
+                detail="Engine state unavailable: patient state "
+                       "could not be rehydrated from the database. "
+                       "Monitoring was not started.")
     monitoring.start(session, payload.actor,
                      speed=hospital.minutes_per_tick * 60,
                      mode=hospital.mode)

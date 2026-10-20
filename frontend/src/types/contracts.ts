@@ -289,5 +289,9 @@ export interface MonitoringState {
   last_stopped_at: string | null;
   source: string;
   worker_running: boolean;
+  /** Total stored observations (all channels), server-counted. */
+  observations_saved?: number;
+  /** MONITORING_MAX_OBSERVATIONS on the server; 0/absent = no cap. */
+  retention_max_observations?: number;
   prototype: string;
 }

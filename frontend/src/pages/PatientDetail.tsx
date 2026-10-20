@@ -7,6 +7,7 @@ import type { Observation, RiskPoint, TimelineEvent } from "../types/contracts";
 import { RiskTrajectoryChart, VitalChart } from "../components/charts";
 import { BedsideMonitor, topActiveAlert } from "../components/BedsideMonitor";
 import { CameraPanel } from "../components/CameraAlerts";
+import { MonitoringStandbyBanner } from "../components/MonitoringControls";
 import { ExplainPanel } from "../components/ExplainPanel";
 import { DualRiskNote } from "../components/DualRiskNote";
 import { V1Panel } from "../components/V1Status";
@@ -223,6 +224,10 @@ export default function PatientDetail() {
       <Link to="/patients" className="inline-flex items-center gap-1.5 text-[13px] text-fog-400 hover:text-fog-100">
         <ArrowLeft size={14} /> All patients
       </Link>
+
+      {/* Monitoring standby: visible + actionable from the patient
+          view — no new data is generated while standby is on. */}
+      <MonitoringStandbyBanner />
 
       {/* header */}
       <section className="panel p-5">
