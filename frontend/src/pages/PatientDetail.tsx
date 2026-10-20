@@ -11,6 +11,7 @@ import { DualRiskNote } from "../components/DualRiskNote";
 import { V1Panel } from "../components/V1Status";
 import { Button, EmptyState, RiskBadge, Skeleton, TrendIndicator } from "../components/ui";
 import { fmtAgo, fmtClock, fmtVital, RISK_META } from "../utils/format";
+import { patientViewState } from "../utils/patientViewState";
 import { cn } from "../utils/cn";
 
 const WINDOWS = [
@@ -67,6 +68,8 @@ export default function PatientDetail() {
   const connected = useClinicalStore((s) => s.connected);
   const lastDataAt = useClinicalStore((s) => s.lastDataAt);
   const alerts = useClinicalStore((s) => s.alerts);
+  const loaded = useClinicalStore((s) => s.loaded);
+  const loadError = useClinicalStore((s) => s.loadError);
 
   const [tab, setTab] = useState<"overview" | "monitor">("overview");
   const [hours, setHours] = useState(6);
@@ -166,9 +169,19 @@ export default function PatientDetail() {
   if (!id) return null;
 
   if (!patient) {
+    const view = patientViewState(false, loaded, loadError);
     return (
       <div className="panel">
-        <EmptyState title="Patient not found" detail="This bed is not part of the simulated hospital census." />
+        {view === "connection-failed" ? (
+          <EmptyState
+            title="Connection failed"
+            detail={`Live patient data could not be loaded, so this patient's status is unknown. ${loadError}`}
+          />
+        ) : view === "loading" ? (
+          <EmptyState title="Loading patient…" detail="Connecting to the live census." />
+        ) : (
+          <EmptyState title="Patient not found" detail="This bed is not part of the simulated hospital census." />
+        )}
       </div>
     );
   }

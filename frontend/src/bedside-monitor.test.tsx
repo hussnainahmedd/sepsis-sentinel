@@ -9,7 +9,11 @@
  */
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { BedsideMonitor, topActiveAlert } from "./components/BedsideMonitor";
+import MonitorPage from "./pages/MonitorPage";
+import PatientDetail from "./pages/PatientDetail";
+import { patientViewState } from "./utils/patientViewState";
 import type { ClinicalAlert, Patient } from "./types/contracts";
 import { waveValue } from "./utils/waveforms";
 
@@ -210,5 +214,49 @@ describe("topActiveAlert", () => {
     ];
     expect(topActiveAlert(alerts, "P-1047")).toBeNull();
     expect(topActiveAlert([], "P-1047")).toBeNull();
+  });
+});
+
+describe("patient view states (preview diagnosis fix)", () => {
+  const ERR = "Backend unreachable — start the FastAPI server, then retry.";
+
+  it("classifies found / connection-failed / loading / not-found", () => {
+    expect(patientViewState(true, false, null)).toBe("found");
+    expect(patientViewState(true, true, ERR)).toBe("found");
+    // A failed load must never be reported as a missing patient.
+    expect(patientViewState(false, true, ERR)).toBe("connection-failed");
+    expect(patientViewState(false, false, ERR)).toBe("connection-failed");
+    expect(patientViewState(false, false, null)).toBe("loading");
+    expect(patientViewState(false, true, null)).toBe("not-found");
+  });
+
+  function renderMonitor(id: string) {
+    return renderToStaticMarkup(
+      <MemoryRouter initialEntries={[`/patients/${id}/monitor`]}>
+        <Routes>
+          <Route path="/patients/:id/monitor" element={<MonitorPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+  }
+
+  function renderDetail(id: string) {
+    return renderToStaticMarkup(
+      <MemoryRouter initialEntries={[`/patients/${id}`]}>
+        <Routes>
+          <Route path="/patients/:id" element={<PatientDetail />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+  }
+
+  it("pages render the loading state before data arrives (not 'not found')", () => {
+    // Static rendering sees the store's initial state: loaded=false.
+    const monitor = renderMonitor("P-1047");
+    expect(monitor).toContain("Connecting…");
+    expect(monitor).not.toContain("Patient not found");
+    const detail = renderDetail("P-1047");
+    expect(detail).toContain("Loading patient…");
+    expect(detail).not.toContain("Patient not found");
   });
 });

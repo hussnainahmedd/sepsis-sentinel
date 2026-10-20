@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { ArrowLeft, Maximize, Minimize, ScanText } from "lucide-react";
 import { BedsideMonitor, topActiveAlert } from "../components/BedsideMonitor";
 import { useClinicalStore } from "../stores/clinicalStore";
+import { patientViewState } from "../utils/patientViewState";
 import { cn } from "../utils/cn";
 
 /**
@@ -21,6 +22,8 @@ export default function MonitorPage() {
   const connected = useClinicalStore((s) => s.connected);
   const lastDataAt = useClinicalStore((s) => s.lastDataAt);
   const alerts = useClinicalStore((s) => s.alerts);
+  const loaded = useClinicalStore((s) => s.loaded);
+  const loadError = useClinicalStore((s) => s.loadError);
 
   const [ocrMode, setOcrMode] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -43,6 +46,7 @@ export default function MonitorPage() {
     [alerts, id],
   );
   const stale = !connected || nowMs - lastDataAt > 90_000;
+  const view = patientViewState(Boolean(patient), loaded, loadError);
 
   const toggleFullscreen = () => {
     if (document.fullscreenElement) {
@@ -85,7 +89,7 @@ export default function MonitorPage() {
       </div>
 
       <div className="flex flex-1 flex-col justify-center">
-        {patient ? (
+        {view === "found" && patient ? (
           <BedsideMonitor
             patient={patient}
             simTime={simTime}
@@ -95,6 +99,20 @@ export default function MonitorPage() {
             ocrMode={ocrMode}
             fullScreen
           />
+        ) : view === "connection-failed" ? (
+          <div className="rounded-xl bg-black p-10 text-center text-white/60 ring-1 ring-white/15">
+            <p className="text-lg font-semibold text-white">Connection failed</p>
+            <p className="mx-auto mt-1 max-w-md text-sm">
+              Live patient data could not be loaded, so this patient's status
+              is unknown — this is a connection problem, not a missing
+              patient. {loadError}
+            </p>
+          </div>
+        ) : view === "loading" ? (
+          <div className="rounded-xl bg-black p-10 text-center text-white/60 ring-1 ring-white/15">
+            <p className="text-lg font-semibold text-white">Connecting…</p>
+            <p className="mt-1 text-sm">Loading live patient data.</p>
+          </div>
         ) : (
           <div className="rounded-xl bg-black p-10 text-center text-white/60 ring-1 ring-white/15">
             <p className="text-lg font-semibold text-white">Patient not found</p>
