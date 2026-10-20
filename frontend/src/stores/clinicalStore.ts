@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type {
-  CameraAlert, CameraReading, ClinicalAlert, Patient, SimStatus, WsEvent,
+  CameraAlert, CameraReading, ClinicalAlert, MonitoringState, Patient,
+  SimStatus, WsEvent,
 } from "../types/contracts";
 import { api } from "../services/api";
 
@@ -46,6 +47,9 @@ interface ClinicalState {
   cameraAlerts: CameraAlert[];
   /** Stage 3 camera channel: latest reading state per patient. */
   cameraByPatient: Record<string, CameraReading>;
+  /** Manual monitoring control state (server-persisted). Null until
+   *  the first fetch/event — the UI must not guess it. */
+  monitoring: MonitoringState | null;
   /** Camera alert currently presented in the modal (by alert id). */
   presentingCameraAlertId: string | null;
   /** "id@level" keys already presented (escalation re-presents). */
@@ -54,6 +58,7 @@ interface ClinicalState {
   setPatients: (list: Patient[]) => void;
   setAlerts: (list: ClinicalAlert[]) => void;
   setCameraAlerts: (list: CameraAlert[]) => void;
+  setMonitoring: (monitoring: MonitoringState | null) => void;
   setCameraReading: (patientId: string, reading: CameraReading) => void;
   presentCameraAlert: (id: string | null) => void;
   markCameraAlertSeen: (key: string) => void;
@@ -82,10 +87,12 @@ export const useClinicalStore = create<ClinicalState>((set) => ({
   lastDataAt: Date.now(),
   cameraAlerts: [],
   cameraByPatient: {},
+  monitoring: null,
   presentingCameraAlertId: null,
   seenCameraAlertKeys: new Set<string>(),
 
   setCameraAlerts: (list) => set({ cameraAlerts: list }),
+  setMonitoring: (monitoring) => set({ monitoring }),
   setCameraReading: (patientId, reading) =>
     set((s) => ({
       cameraByPatient: { ...s.cameraByPatient, [patientId]: reading },
@@ -216,6 +223,11 @@ export const useClinicalStore = create<ClinicalState>((set) => ({
                 : state.presentingCameraAlertId,
           };
         }
+        case "monitoring.updated": {
+          return {
+            monitoring: event.payload as unknown as MonitoringState,
+          };
+        }
         default:
           return state;
       }
@@ -230,19 +242,24 @@ export const useClinicalStore = create<ClinicalState>((set) => ({
   bumpPoll: () => set((s) => ({ pollTick: s.pollTick + 1 })),
 
   refreshAll: async () => {
-    const [patients, alerts, sim, cameraAlerts] = await Promise.all([
-      api.patients(),
-      api.alerts(),
-      api.simStatus(),
-      // Fail-soft: a backend without the Stage 3 camera endpoints
-      // (e.g. the current production deploy) must not break refresh.
-      api.cameraAlerts().catch(() => [] as CameraAlert[]),
-    ]);
+    const [patients, alerts, sim, cameraAlerts, monitoring] =
+      await Promise.all([
+        api.patients(),
+        api.alerts(),
+        api.simStatus(),
+        // Fail-soft: a backend without the Stage 3 camera endpoints
+        // (e.g. the current production deploy) must not break refresh.
+        api.cameraAlerts().catch(() => [] as CameraAlert[]),
+        // Fail-soft likewise for the monitoring control: an older
+        // backend leaves monitoring null (unknown), never guessed.
+        api.monitoringStatus().catch(() => null),
+      ]);
     set({
       patients: Object.fromEntries(patients.map((p) => [p.display_id, p])),
       alerts,
       sim,
       cameraAlerts,
+      monitoring,
     });
   },
 }));

@@ -265,7 +265,9 @@ export interface CameraAlert {
  *  camera.reading WS event payload). */
 export interface CameraReading {
   patient_id: string;
-  channel: "LIVE" | "STALE" | "OFFLINE";
+  channel: "LIVE" | "STALE" | "OFFLINE" | "STANDBY";
+  monitoring?: string;
+  note?: string;
   camera_source?: string;
   layout?: string | null;
   freshness?: string;
@@ -274,4 +276,18 @@ export interface CameraReading {
   news2?: CameraAlert["news2"];
   received_at_real?: string;
   age_seconds?: number;
+}
+
+/** Manual monitoring control state (persisted server-side in the
+ *  simulation_sessions table; survives backend restarts). STANDBY
+ *  means the backend generates NO observations, predictions or
+ *  camera alerts — it is never a synonym for "patient is normal". */
+export interface MonitoringState {
+  state: "RUNNING" | "STANDBY";
+  session_id: number | null;
+  last_started_at: string | null;
+  last_stopped_at: string | null;
+  source: string;
+  worker_running: boolean;
+  prototype: string;
 }

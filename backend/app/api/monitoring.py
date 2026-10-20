@@ -1,0 +1,102 @@
+"""Manual monitoring control endpoints.
+
+GET  /api/v1/monitoring/status — current persisted state (open).
+POST /api/v1/monitoring/start  — start generating (demo token).
+POST /api/v1/monitoring/stop   — stop generating (demo token).
+
+Stopping halts the simulation worker (no new observations,
+predictions, V1 scoring, turnover or backfill), auto-resolves any
+active camera alerts, and is audit-logged. All existing patient
+data and history are preserved. This is a demonstration control
+for a simulated hospital — not a clinical safety mechanism.
+"""
+from __future__ import annotations
+
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from app.core.security import limiter, require_demo_token
+from app.database.db import get_session
+from app.services import monitoring, worker_control
+from app.services.audit import write_audit
+from app.services.camera_alerts import registry as camera_registry
+from app.simulator.engine import hospital
+from app.websocket.manager import manager
+
+router = APIRouter(prefix="/api/v1/monitoring", tags=["monitoring"])
+
+
+class ActorIn(BaseModel):
+    actor: str = "Dashboard Operator"
+
+
+def _payload(session: Session) -> dict:
+    state = monitoring.current_state(session)
+    return {
+        **state,
+        "last_started_at": (state["last_started_at"].isoformat()
+                            if state["last_started_at"] else None),
+        "last_stopped_at": (state["last_stopped_at"].isoformat()
+                            if state["last_stopped_at"] else None),
+        "worker_running": worker_control.is_running(),
+        "prototype": "Research Prototype — Not for Clinical Use",
+    }
+
+
+async def _broadcast_state(session: Session) -> dict:
+    body = _payload(session)
+    await manager.broadcast({
+        "type": "monitoring.updated",
+        "timestamp": hospital.sim_now,
+        "patient_id": None,
+        "payload": body,
+    })
+    return body
+
+
+@router.get("/status")
+def get_status(session: Session = Depends(get_session)):
+    return _payload(session)
+
+
+@router.post("/start", dependencies=[Depends(require_demo_token)])
+@limiter.limit("30/minute")
+async def start_monitoring(request: Request, payload: ActorIn,
+                           session: Session = Depends(get_session)):
+    monitoring.start(session, payload.actor,
+                     speed=hospital.minutes_per_tick * 60,
+                     mode=hospital.mode)
+    hospital.status = "RUNNING"
+    await worker_control.start_now()
+    return await _broadcast_state(session)
+
+
+@router.post("/stop", dependencies=[Depends(require_demo_token)])
+@limiter.limit("30/minute")
+async def stop_monitoring(request: Request, payload: ActorIn,
+                          session: Session = Depends(get_session)):
+    # Resolve active camera alerts first: in standby the camera
+    # channel must never present a stale alarm as live. Every
+    # resolution is audit-logged with its reason.
+    now = datetime.utcnow()
+    for alert in camera_registry.all_active():
+        done = camera_registry.resolve(alert.id, now)
+        if done is None:
+            continue
+        write_audit(session, "CAMERA_ALERT_RESOLVED", now,
+                    actor="system",
+                    metadata={"alert_pk": alert.id,
+                              "reason": "monitoring_stopped"})
+        await manager.broadcast({
+            "type": "camera.alert.resolved",
+            "timestamp": hospital.sim_now,
+            "patient_id": alert.patient_id,
+            "payload": done.to_dict(),
+        })
+    monitoring.stop(session, payload.actor)
+    hospital.status = "STANDBY"
+    await worker_control.stop_now()
+    return await _broadcast_state(session)

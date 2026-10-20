@@ -22,10 +22,16 @@ def health(session: Session = Depends(get_session)):
         db = "ONLINE"
     except Exception:
         db = "ERROR"
+    try:
+        from app.services import monitoring as monitoring_svc
+        mon = monitoring_svc.current_state(session)["state"]
+    except Exception:
+        mon = "UNKNOWN"
     return {
         "status": "ok",
         "database": db,
         "simulation": hospital.status,
+        "monitoring": mon,
         "websocket_clients": manager.connection_count,
         "prototype": PROTOTYPE_LABEL,
         "risk_model_mode": settings.risk_model_mode,

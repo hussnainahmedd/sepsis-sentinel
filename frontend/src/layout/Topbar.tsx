@@ -21,6 +21,7 @@ export function Topbar() {
   const patients = useClinicalStore((s) => s.patients);
   const sim = useClinicalStore((s) => s.sim);
   const connected = useClinicalStore((s) => s.connected);
+  const monitoring = useClinicalStore((s) => s.monitoring);
   const newAlerts = useClinicalStore(
     (s) => s.alerts.filter((a) => a.status === "NEW").length,
   );
@@ -214,6 +215,42 @@ export function Topbar() {
                 </p>
                 <p className="mt-1 text-[9px] font-semibold uppercase tracking-[0.16em] text-stone-400">
                   Backend stream
+                </p>
+              </div>
+            </div>
+
+            <div className="h-8 w-px bg-stone-200" aria-hidden />
+
+            {/* monitoring master switch state — STANDBY must be
+                visible from every page, never hidden behind System */}
+            <div className="flex items-center gap-2 px-4 py-2">
+              <span
+                className={cn(
+                  "h-2 w-2 rounded-full",
+                  monitoring?.state === "RUNNING"
+                    ? "bg-emerald-500"
+                    : monitoring?.state === "STANDBY"
+                      ? "bg-amber-500"
+                      : "bg-stone-300",
+                )}
+              />
+              <div className="leading-none">
+                <p
+                  className={cn(
+                    "text-[11px] font-bold uppercase tracking-[0.1em]",
+                    monitoring?.state === "RUNNING" && "text-emerald-700",
+                    monitoring?.state === "STANDBY" && "text-amber-600",
+                    !monitoring && "text-stone-400",
+                  )}
+                >
+                  {monitoring?.state === "RUNNING"
+                    ? "Monitoring"
+                    : monitoring?.state === "STANDBY"
+                      ? "Standby"
+                      : "—"}
+                </p>
+                <p className="mt-1 text-[9px] font-semibold uppercase tracking-[0.16em] text-stone-400">
+                  Data generation
                 </p>
               </div>
             </div>

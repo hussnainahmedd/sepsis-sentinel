@@ -10,7 +10,9 @@ import { Link } from "react-router-dom";
 
 import { api, demoErrorMessage } from "../services/api";
 import { useClinicalStore } from "../stores/clinicalStore";
-import type { CameraAlert, CameraReading } from "../types/contracts";
+import type {
+  CameraAlert, CameraReading, MonitoringState,
+} from "../types/contracts";
 import { alarmAudio } from "../utils/alarmAudio";
 import { fmtClock } from "../utils/format";
 import { cn } from "../utils/cn";
@@ -266,11 +268,37 @@ export function CameraAlertModal() {
 
 /** Patient-detail panel: camera channel state for one patient. */
 export function CameraPanel({
-  reading, alerts,
+  reading, alerts, monitoringState,
 }: {
   reading: CameraReading | null;
   alerts: CameraAlert[];
+  /** Optional injected monitoring state (tests); defaults to the
+   *  live store. */
+  monitoringState?: MonitoringState | null;
 }) {
+  const storeMonitoring = useClinicalStore((s) => s.monitoring);
+  const monitoring =
+    monitoringState !== undefined ? monitoringState : storeMonitoring;
+  if (monitoring?.state === "STANDBY" || reading?.channel === "STANDBY") {
+    return (
+      <section aria-label="Camera monitoring"
+        className="rounded-2xl border border-amber-400/40 bg-amber-400/5 p-4">
+        <h3 className="font-display text-[15px] font-bold text-fog-100">
+          📷 Camera Monitoring (OCR)
+        </h3>
+        <p className="mt-2 text-[13px] font-semibold text-amber-300">
+          STANDBY — monitoring is stopped
+        </p>
+        <p className="mt-1 text-[13px] leading-relaxed text-fog-400">
+          Camera readings are paused: the agent's readings are not
+          accepted, stored or evaluated while monitoring is in
+          standby, and no camera alerts can fire. This is NOT a
+          normal reading — start monitoring from the System page to
+          resume the camera channel.
+        </p>
+      </section>
+    );
+  }
   const offline = !reading || reading.channel === "OFFLINE"
     || Object.keys(reading.values ?? {}).length === 0;
   return (

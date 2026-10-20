@@ -115,14 +115,32 @@ def _reset_database(session: Session) -> None:
     invalidate_caches()
 
 
-def bootstrap(session: Session, progress_cb=None) -> None:
-    """Seed the hospital and generate the 6h history. Idempotent: used at
-    startup and by RESET DEMO so every judging run starts identically.
-    progress_cb(completed, total) is forwarded to the backfill when given
-    (reset progress reporting); None keeps the historical behavior."""
+def bootstrap(session: Session, progress_cb=None, *,
+              backfill: bool = True, open_session: bool = True) -> None:
+    """Seed the hospital and (by default) generate the 6h history.
+    Idempotent: used at startup and by RESET DEMO so every judging
+    run starts identically. progress_cb(completed, total) is
+    forwarded to the backfill when given (reset progress reporting);
+    None keeps the historical behavior.
+
+    backfill=False + open_session=False is the standby first-install
+    path: the roster is seeded so the dashboard has patients, but NO
+    history is generated and NO monitoring session is opened — a
+    fresh deployment produces no data until an operator explicitly
+    starts monitoring."""
     sim_start = datetime.now().replace(microsecond=0)
     hospital.seed(session, sim_start)
+    if not backfill:
+        # seed() pre-positions the clock BACKFILL_MINUTES in the past
+        # so the backfill can advance it; without a backfill the
+        # clock starts at the live start time instead.
+        hospital.sim_now = sim_start
+        session.commit()
+        return
     clinical_loop.run_backfill(session, hospital, progress_cb=progress_cb)
+    if not open_session:
+        session.commit()
+        return
     session_rec = SimulationSession(
         started_at=sim_start,
         speed=hospital.minutes_per_tick * 60,

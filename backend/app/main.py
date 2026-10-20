@@ -23,6 +23,7 @@ from slowapi.middleware import SlowAPIMiddleware
 from app.api import alerts as alerts_api
 from app.api import camera as camera_api
 from app.api import dashboard as dashboard_api
+from app.api import monitoring as monitoring_api
 from app.api import patients as patients_api
 from app.api import simulation as simulation_api
 from app.api import system as system_api
@@ -119,8 +120,21 @@ async def lifespan(app: FastAPI):
     session = SessionLocal()
     try:
         from app.models.tables import Patient
+        from app.services import monitoring as monitoring_svc
+        # The persisted monitoring state decides whether this process
+        # generates data. First installation (no sessions yet) uses
+        # the configured boot default — STANDBY unless
+        # MONITORING_BOOT_STATE=running.
+        mon_state = monitoring_svc.current_state(session)["state"]
         if session.query(Patient).count() == 0:
-            simulation_api.bootstrap(session)
+            if mon_state == monitoring_svc.RUNNING:
+                simulation_api.bootstrap(session)
+            else:
+                # Standby first install: seed the roster ONLY — no
+                # 6h backfill, no session. Zero data generation
+                # until an operator clicks Start Monitoring.
+                simulation_api.bootstrap(session, backfill=False,
+                                         open_session=False)
         else:
             # Restart against a populated DB (host spin-down/wake):
             # rebuild live simulator state from stored observations.
@@ -137,27 +151,31 @@ async def lifespan(app: FastAPI):
                     traceback.format_exc())
                 session.rollback()
                 simulation_api.bootstrap(session)
+        if mon_state != monitoring_svc.RUNNING:
+            hospital.status = "STANDBY"
     finally:
         session.close()
-    # SIMULATION_ENABLED=false: Skip background worker for standby backends.
-    # Prevents duplicate simulation writers against production database.
+    # Worker ownership lives in worker_control (single task slot —
+    # duplicate workers are impossible). The worker starts only when
+    # BOTH gates allow it: the persisted monitoring state is RUNNING
+    # and the SIMULATION_ENABLED env gate (standby-backend switch)
+    # is on.
     from app.core.config import settings as app_settings
-    task = None
-    if app_settings.simulation.enabled:
-        task = asyncio.create_task(_engine_loop())
+    from app.services import worker_control
+    worker_control.bind(asyncio.get_running_loop(), _engine_loop)
+    if app_settings.simulation.enabled and mon_state == "RUNNING":
+        await worker_control.start_now()
     else:
         import logging
         logging.getLogger("sepsis.engine").warning(
-            "SIMULATION_ENABLED=false: background simulation worker disabled. "
-            "This backend will serve API/WebSocket but not generate new observations."
-        )
+            "background simulation worker NOT started "
+            "(monitoring=%s, SIMULATION_ENABLED=%s). The API and "
+            "WebSocket serve normally; no data is generated.",
+            mon_state, app_settings.simulation.enabled)
     try:
         yield
     finally:
-        if task is not None:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+        await worker_control.stop_now()
 
 
 app = FastAPI(
@@ -200,6 +218,7 @@ async def _unhandled_exception_handler(request: Request, exc: Exception):
 app.include_router(patients_api.router)
 app.include_router(alerts_api.router)
 app.include_router(camera_api.router)
+app.include_router(monitoring_api.router)
 app.include_router(simulation_api.router)
 app.include_router(dashboard_api.router)
 app.include_router(system_api.router)

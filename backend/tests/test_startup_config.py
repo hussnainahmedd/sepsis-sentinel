@@ -54,28 +54,39 @@ def test_app_boots_and_health_ok():
         body = resp.json()
         assert body["status"] == "ok"
         assert body["simulation"] == "RUNNING"
+        # The test-suite environment boots with
+        # MONITORING_BOOT_STATE=running (see conftest).
+        assert body["monitoring"] == "RUNNING"
 
 
-def test_app_boots_with_simulation_disabled():
+def test_app_boots_with_simulation_disabled(tmp_path):
     # Env must be set before the app module is imported, so this
-    # boots a fresh interpreter — the same path uvicorn takes.
+    # boots a fresh interpreter — the same path uvicorn takes. No
+    # MONITORING_BOOT_STATE is set: the first-install default is
+    # STANDBY, so the seed must be roster-only (no backfill) and the
+    # health payload must say so honestly. (A temp FILE database is
+    # used: an in-memory sqlite:// database is per-connection and
+    # the threadpool endpoints would see a different, empty one.)
     code = (
         "from fastapi.testclient import TestClient\n"
         "from app.main import app\n"
         "with TestClient(app) as c:\n"
         "    b = c.get('/api/v1/health').json()\n"
-        "    print(b['status'], b['simulation'])\n"
+        "    m = c.get('/api/v1/monitoring/status').json()\n"
+        "    print(b['status'], b['monitoring'], m['state'], "
+        "m['worker_running'])\n"
     )
     env = dict(os.environ, SIMULATION_ENABLED="false",
-               DATABASE_URL="sqlite://", DEMO_TOKEN="test-token")
+               DATABASE_URL=f"sqlite:///{tmp_path}/boot.db",
+               DEMO_TOKEN="test-token")
+    env.pop("MONITORING_BOOT_STATE", None)
     proc = subprocess.run([sys.executable, "-c", code], env=env,
                           capture_output=True, text=True, timeout=120)
     assert proc.returncode == 0, proc.stderr[-2000:]
     assert "AttributeError" not in proc.stderr
-    status, _simulation = proc.stdout.strip().splitlines()[-1].split()
+    status, monitoring, state, worker = \
+        proc.stdout.strip().splitlines()[-1].split()
     assert status == "ok"
-    # Note: health's "simulation" field reports hospital.status (a
-    # state label) in both modes; the gate's real effect — no worker,
-    # no new observations — is recorded by the startup log line
-    # "SIMULATION_ENABLED=false: background simulation worker
-    # disabled", verified manually against uvicorn on 2026-10-20.
+    assert monitoring == "STANDBY"
+    assert state == "STANDBY"
+    assert worker == "False"

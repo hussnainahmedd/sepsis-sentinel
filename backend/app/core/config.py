@@ -118,12 +118,29 @@ class Settings:
     risk_model_mode: str = field(
         default_factory=lambda: os.getenv("RISK_MODEL_MODE", "demo").strip().lower()
     )
+    # Manual monitoring control: the state used when the database
+    # holds no monitoring session yet (first installation). Default
+    # "standby" — a fresh deployment generates NO observations,
+    # predictions or backfill until an operator starts monitoring
+    # from the dashboard. Deployments that must auto-start (the test
+    # suite, an unattended demo box) may set MONITORING_BOOT_STATE=
+    # running. Once any session exists, the persisted state wins and
+    # this value is ignored.
+    monitoring_boot_state: str = field(
+        default_factory=lambda: os.getenv(
+            "MONITORING_BOOT_STATE", "standby").strip().lower()
+    )
 
     def __post_init__(self):
         if self.risk_model_mode not in ("demo", "parallel", "v1"):
             raise ValueError(
                 "RISK_MODEL_MODE must be one of demo|parallel|v1, "
                 f"got {self.risk_model_mode!r}"
+            )
+        if self.monitoring_boot_state not in ("standby", "running"):
+            raise ValueError(
+                "MONITORING_BOOT_STATE must be standby|running, "
+                f"got {self.monitoring_boot_state!r}"
             )
 
 

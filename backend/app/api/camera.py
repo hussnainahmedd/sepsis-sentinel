@@ -132,6 +132,15 @@ def _store_snapshot(session: Session, patient_pk: int,
 @limiter.limit("120/minute")
 async def post_readings(request: Request, body: CameraReadingsIn,
                         session: Session = Depends(get_session)):
+    # Master monitoring gate: in STANDBY nothing is accepted,
+    # stored or evaluated — and standby is never dressed up as a
+    # normal/no-data state.
+    from app.services import monitoring as monitoring_svc
+    if not monitoring_svc.is_running(session):
+        raise HTTPException(
+            status_code=503,
+            detail="Monitoring is in STANDBY — camera readings are "
+                   "not accepted while monitoring is stopped.")
     patient = (session.query(Patient)
                .filter(Patient.display_id == body.patient_id)
                .first())
@@ -231,12 +240,21 @@ async def post_readings(request: Request, body: CameraReadingsIn,
 
 
 @router.get("/status/{patient_id}")
-def camera_status(patient_id: str):
+def camera_status(patient_id: str,
+                    session: Session = Depends(get_session)):
+    from app.services import monitoring as monitoring_svc
+    mon = monitoring_svc.current_state(session)["state"]
     seen = camera_alerts.last_seen.get(patient_id)
     active = [a.to_dict()
               for a in camera_alerts.registry.active_for(patient_id)]
+    if mon != monitoring_svc.RUNNING:
+        return {"patient_id": patient_id, "channel": "STANDBY",
+                "monitoring": mon, "values": {}, "active_alerts": active,
+                "note": "monitoring is in STANDBY — camera readings "
+                        "are paused, not normal"}
     if seen is None:
         return {"patient_id": patient_id, "channel": "OFFLINE",
+                "monitoring": mon,
                 "values": {}, "active_alerts": active,
                 "note": "no camera readings received"}
     age = (datetime.now(timezone.utc)
@@ -245,6 +263,7 @@ def camera_status(patient_id: str):
     channel = ("LIVE" if age < 30 else "STALE" if age < 120
                else "OFFLINE")
     return {"patient_id": patient_id, "channel": channel,
+            "monitoring": mon,
             "age_seconds": round(age, 1), **seen,
             "active_alerts": active}
 

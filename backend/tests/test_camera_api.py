@@ -25,6 +25,15 @@ PATIENT = "P-1051"   # stable scenario — not the showcase patient
 @pytest.fixture(scope="module")
 def client():
     with TestClient(app) as c:
+        # The suite database persists across runs and its sim clock
+        # keeps advancing: a fixed roster patient (P-1051) is
+        # eventually discharged by turnover and ingest then rightly
+        # answers 409. Bind the module to a patient who is actually
+        # MONITORING right now; camera-channel assertions do not
+        # depend on which patient that is.
+        patients = c.get("/api/v1/patients").json()
+        if patients:
+            globals()["PATIENT"] = patients[0]["display_id"]
         yield c
 
 
