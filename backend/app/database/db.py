@@ -110,8 +110,14 @@ def _make_engine():
     from app.services import perf_diagnostics
     perf_diagnostics.register_listeners(eng)
     if url.startswith("sqlite"):
-        from sqlalchemy import event
-
+        # NOTE: `event` comes from the module-level import. A local
+        # `from sqlalchemy import event` here would make `event` a
+        # function-local name for ALL of _make_engine (Python scoping
+        # is static), and the PostgreSQL search_path listener above —
+        # which runs before this block — would crash with
+        # UnboundLocalError. That bug shipped in 19370ae3 and broke
+        # the first DB_SCHEMA deployment; regression-tested in
+        # tests/test_db_schema.py.
         @event.listens_for(eng, "connect")
         def _sqlite_pragmas(dbapi_conn, _record):
             cur = dbapi_conn.cursor()

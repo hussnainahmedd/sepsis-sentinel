@@ -10,6 +10,7 @@ deployment guide)."""
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine, event, text
@@ -51,6 +52,52 @@ def test_config_db_schema_from_env(monkeypatch):
 def test_translate_map_default_off():
     # The suite runs without DB_SCHEMA: production behavior.
     assert schema_translate_map() is None
+
+
+def _import_app(env_extra: dict) -> "subprocess.CompletedProcess":
+    import os
+    import subprocess
+    import sys
+    env = dict(os.environ)
+    env.pop("DB_SCHEMA", None)
+    env.update(env_extra)
+    code = (
+        "import app.main\n"
+        "from app.database.db import effective_schema, engine\n"
+        "print('import-ok', effective_schema(), engine.dialect.name)\n"
+    )
+    return subprocess.run(
+        [sys.executable, "-c", code], env=env,
+        cwd=str(Path(__file__).resolve().parent.parent),
+        capture_output=True, text=True, timeout=120)
+
+
+def test_app_imports_with_postgres_schema_config():
+    """Regression (2026-10-21 deploy failure, commit 19370ae3):
+    _make_engine carried a function-local `from sqlalchemy import
+    event` in its SQLite block, which made `event` a local name for
+    the WHOLE function — the PostgreSQL search_path listener then
+    crashed with UnboundLocalError at import time whenever a
+    PostgreSQL URL was combined with DB_SCHEMA. The SQLite-only
+    test suite could never see it. This imports the REAL app with
+    the deployment's configuration (engine creation is lazy, so no
+    live PostgreSQL is needed to prove the import path)."""
+    proc = _import_app({
+        "DATABASE_URL": "postgresql://user:pass@127.0.0.1:6543/postgres",
+        "DB_SCHEMA": "staging",
+    })
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    assert "import-ok staging postgresql" in proc.stdout
+
+
+def test_app_imports_with_postgres_no_schema():
+    """Production-equivalent config (PostgreSQL, no DB_SCHEMA) must
+    import cleanly too."""
+    proc = _import_app({
+        "DATABASE_URL": "postgresql://user:pass@127.0.0.1:6543/postgres",
+    })
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    assert "import-ok None postgresql" in proc.stdout
 
 
 def test_translate_map_isolates_tables_and_fk(tmp_path):
