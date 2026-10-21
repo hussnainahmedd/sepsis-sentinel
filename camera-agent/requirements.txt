@@ -1,0 +1,12 @@
+# Camera agent (runs LOCALLY on the demo laptop — never on Render).
+# opencv-python-headless: frame capture + (Stage 2) image preprocessing
+# for OCR. Headless build is sufficient — the agent never opens GUI
+# windows — and installs cleanly on laptops and servers alike.
+# numpy: frame arrays. requests: reserved for Stage 3 backend ingest.
+opencv-python-headless>=4.9
+numpy>=1.26
+requests>=2.31
+Pillow>=10.0
+
+# Tests
+pytest>=8.0

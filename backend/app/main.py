@@ -21,7 +21,9 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
 from app.api import alerts as alerts_api
+from app.api import camera as camera_api
 from app.api import dashboard as dashboard_api
+from app.api import monitoring as monitoring_api
 from app.api import patients as patients_api
 from app.api import simulation as simulation_api
 from app.api import system as system_api
@@ -76,6 +78,26 @@ async def _engine_loop() -> None:
         finally:
             session.close()
 
+    def _retention_auto_stop() -> dict | None:
+        """Retention safeguard, run in a thread: when the stored
+        observation count reaches MONITORING_MAX_OBSERVATIONS,
+        close the monitoring session (audited, reason
+        "retention_cap"), flip the engine to STANDBY and return the
+        new monitoring payload for broadcast. None = cap not hit."""
+        from app.api import monitoring as monitoring_api
+        from app.models.tables import Observation
+        from app.services import monitoring as mon_svc
+        cap = settings.monitoring_max_observations
+        session = SessionLocal()
+        try:
+            if session.query(Observation).count() < cap:
+                return None
+            mon_svc.stop(session, "system", reason="retention_cap")
+            return monitoring_api._payload(session)
+        finally:
+            session.close()
+
+    passes = 0
     while True:
         started = time.monotonic()
         try:
@@ -97,6 +119,25 @@ async def _engine_loop() -> None:
                     perf_diagnostics.note_ws_publish_ms(
                         (time.perf_counter() - _t_ws) * 1000.0
                     )
+                # Retention safeguard: checked every pass for small
+                # caps (tests, small demos), every 30 passes for
+                # production-scale caps (one COUNT per interval).
+                passes += 1
+                cap = settings.monitoring_max_observations
+                if cap > 0 and passes % (1 if cap < 100_000 else 30) == 0:
+                    payload = await asyncio.to_thread(
+                        _retention_auto_stop)
+                    if payload is not None:
+                        hospital.status = "STANDBY"
+                        await manager.broadcast({
+                            "type": "monitoring.updated",
+                            "timestamp": hospital.sim_now,
+                            "patient_id": None,
+                            "payload": payload,
+                        })
+                        from app.services import worker_control
+                        asyncio.ensure_future(worker_control.stop_now())
+                        return
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -115,16 +156,33 @@ async def _engine_loop() -> None:
 async def lifespan(app: FastAPI):
     warn_if_unprotected()
     init_db()
+    from app.core.config import settings as app_settings
     session = SessionLocal()
+    rehydrate_failed = False
     try:
         from app.models.tables import Patient
+        from app.services import monitoring as monitoring_svc
         if session.query(Patient).count() == 0:
-            simulation_api.bootstrap(session)
+            # First installation. The configured boot default
+            # decides: MONITORING_BOOT_STATE=running = legacy full
+            # bootstrap (seed + 6h backfill + open session); the
+            # default (standby) seeds the roster ONLY.
+            if app_settings.monitoring_boot_state == "running":
+                simulation_api.bootstrap(session)
+            else:
+                # Standby first install: seed the roster ONLY — no
+                # 6h backfill, no session. Zero data generation
+                # until an operator clicks Start Monitoring.
+                simulation_api.bootstrap(session, backfill=False,
+                                         open_session=False)
         else:
             # Restart against a populated DB (host spin-down/wake):
             # rebuild live simulator state from stored observations.
-            # If recovery fails, fall back to a clean reseed rather
-            # than failing startup and taking the whole API down.
+            # rehydrate is READ-ONLY. If it fails, NEVER fall back
+            # to a backfilling bootstrap — a populated database must
+            # not gain generated history because recovery hiccuped.
+            # Boot in STANDBY instead; Start Monitoring retries the
+            # (read-only) rehydrate and refuses if it still fails.
             try:
                 hospital.rehydrate(session)
             except Exception:
@@ -132,19 +190,43 @@ async def lifespan(app: FastAPI):
                 import traceback
 
                 logging.getLogger("sepsis.engine").error(
-                    "rehydrate failed; reseeding\n%s",
+                    "rehydrate failed; booting in STANDBY with NO "
+                    "backfill (restart never generates history)\n%s",
                     traceback.format_exc())
                 session.rollback()
-                simulation_api.bootstrap(session)
+                rehydrate_failed = True
+        # Restart policy: default = always boot STANDBY (any open
+        # session left by a previous process is closed + audited);
+        # MONITORING_BOOT_STATE=running is the explicit opt-in
+        # recovery policy that honors a persisted open session.
+        mon_state = monitoring_svc.reconcile_on_boot(session)
+        if rehydrate_failed:
+            mon_state = monitoring_svc.STANDBY
+        if mon_state != monitoring_svc.RUNNING:
+            hospital.status = "STANDBY"
     finally:
         session.close()
-    task = asyncio.create_task(_engine_loop())
+    # Worker ownership lives in worker_control (single task slot —
+    # duplicate workers are impossible). The worker starts only when
+    # BOTH gates allow it: the persisted monitoring state is RUNNING
+    # and the SIMULATION_ENABLED env gate (standby-backend switch)
+    # is on.
+    from app.services import worker_control
+    worker_control.bind(asyncio.get_running_loop(), _engine_loop)
+    if (app_settings.simulation.enabled and mon_state == "RUNNING"
+            and not rehydrate_failed):
+        await worker_control.start_now()
+    else:
+        import logging
+        logging.getLogger("sepsis.engine").warning(
+            "background simulation worker NOT started "
+            "(monitoring=%s, SIMULATION_ENABLED=%s). The API and "
+            "WebSocket serve normally; no data is generated.",
+            mon_state, app_settings.simulation.enabled)
     try:
         yield
     finally:
-        task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
+        await worker_control.stop_now()
 
 
 app = FastAPI(
@@ -186,6 +268,8 @@ async def _unhandled_exception_handler(request: Request, exc: Exception):
 
 app.include_router(patients_api.router)
 app.include_router(alerts_api.router)
+app.include_router(camera_api.router)
+app.include_router(monitoring_api.router)
 app.include_router(simulation_api.router)
 app.include_router(dashboard_api.router)
 app.include_router(system_api.router)

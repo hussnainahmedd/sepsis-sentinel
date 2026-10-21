@@ -1,8 +1,24 @@
 import { create } from "zustand";
 import type {
-  ClinicalAlert, Patient, SimStatus, WsEvent,
+  CameraAlert, CameraReading, ClinicalAlert, MonitoringState, Patient,
+  SimStatus, WsEvent,
 } from "../types/contracts";
 import { api } from "../services/api";
+
+/** Stage 3 camera channel: insert or replace one camera alert. */
+export function upsertCameraAlert(
+  list: CameraAlert[], alert: CameraAlert,
+): CameraAlert[] {
+  const rest = list.filter((a) => a.id !== alert.id);
+  return [alert, ...rest];
+}
+
+/** Stage 3 camera channel: drop one camera alert by id. */
+export function removeCameraAlert(
+  list: CameraAlert[], id: string,
+): CameraAlert[] {
+  return list.filter((a) => a.id !== id);
+}
 
 const RANK = { LOW: 3, MODERATE: 2, HIGH: 1, CRITICAL: 0 } as const;
 
@@ -27,9 +43,25 @@ interface ClinicalState {
   /** Timestamp (ms) of last fresh patient data (WS event or API refresh).
    * Used by the freshness watchdog to detect silent WebSocket. */
   lastDataAt: number;
+  /** Stage 3 camera channel: active CAMERA_OCR alerts (server-held). */
+  cameraAlerts: CameraAlert[];
+  /** Stage 3 camera channel: latest reading state per patient. */
+  cameraByPatient: Record<string, CameraReading>;
+  /** Manual monitoring control state (server-persisted). Null until
+   *  the first fetch/event — the UI must not guess it. */
+  monitoring: MonitoringState | null;
+  /** Camera alert currently presented in the modal (by alert id). */
+  presentingCameraAlertId: string | null;
+  /** "id@level" keys already presented (escalation re-presents). */
+  seenCameraAlertKeys: Set<string>;
 
   setPatients: (list: Patient[]) => void;
   setAlerts: (list: ClinicalAlert[]) => void;
+  setCameraAlerts: (list: CameraAlert[]) => void;
+  setMonitoring: (monitoring: MonitoringState | null) => void;
+  setCameraReading: (patientId: string, reading: CameraReading) => void;
+  presentCameraAlert: (id: string | null) => void;
+  markCameraAlertSeen: (key: string) => void;
   applyEvent: (event: WsEvent) => void;
   setSim: (sim: SimStatus) => void;
   setConnected: (connected: boolean) => void;
@@ -53,6 +85,23 @@ export const useClinicalStore = create<ClinicalState>((set) => ({
   seenAlertIds: new Set<number>(),
   pollTick: 0,
   lastDataAt: Date.now(),
+  cameraAlerts: [],
+  cameraByPatient: {},
+  monitoring: null,
+  presentingCameraAlertId: null,
+  seenCameraAlertKeys: new Set<string>(),
+
+  setCameraAlerts: (list) => set({ cameraAlerts: list }),
+  setMonitoring: (monitoring) => set({ monitoring }),
+  setCameraReading: (patientId, reading) =>
+    set((s) => ({
+      cameraByPatient: { ...s.cameraByPatient, [patientId]: reading },
+    })),
+  presentCameraAlert: (id) => set({ presentingCameraAlertId: id }),
+  markCameraAlertSeen: (key) =>
+    set((s) => ({
+      seenCameraAlertKeys: new Set(s.seenCameraAlertKeys).add(key),
+    })),
 
   setPatients: (list) =>
     set({ patients: Object.fromEntries(list.map((p) => [p.display_id, p])),
@@ -130,6 +179,55 @@ export const useClinicalStore = create<ClinicalState>((set) => ({
         case "simulation.reset": {
           return { sim: event.payload as unknown as SimStatus };
         }
+        // ---- Stage 3 camera channel (parallel CAMERA_OCR) --------
+        case "camera.reading": {
+          const id = event.patient_id;
+          if (!id) return state;
+          const reading = {
+            ...(event.payload as unknown as CameraReading),
+            patient_id: id,
+            channel: "LIVE" as const,
+          };
+          return {
+            cameraByPatient: { ...state.cameraByPatient, [id]: reading },
+            lastDataAt: Date.now(),
+          };
+        }
+        case "camera.alert": {
+          const alert = event.payload as unknown as CameraAlert;
+          const key = `${alert.id}@${alert.level}`;
+          const next = {
+            cameraAlerts: upsertCameraAlert(state.cameraAlerts, alert),
+          };
+          // Urgent/emergency camera alerts interrupt — once per
+          // (alert, level); an escalation re-presents at the new level.
+          if (alert.level >= 2 && alert.status === "ACTIVE"
+              && !state.seenCameraAlertKeys.has(key)) {
+            return { ...next, presentingCameraAlertId: alert.id };
+          }
+          return next;
+        }
+        case "camera.alert.updated": {
+          const alert = event.payload as unknown as CameraAlert;
+          return {
+            cameraAlerts: upsertCameraAlert(state.cameraAlerts, alert),
+          };
+        }
+        case "camera.alert.resolved": {
+          const alert = event.payload as unknown as CameraAlert;
+          return {
+            cameraAlerts: removeCameraAlert(state.cameraAlerts, alert.id),
+            presentingCameraAlertId:
+              state.presentingCameraAlertId === alert.id
+                ? null
+                : state.presentingCameraAlertId,
+          };
+        }
+        case "monitoring.updated": {
+          return {
+            monitoring: event.payload as unknown as MonitoringState,
+          };
+        }
         default:
           return state;
       }
@@ -144,15 +242,24 @@ export const useClinicalStore = create<ClinicalState>((set) => ({
   bumpPoll: () => set((s) => ({ pollTick: s.pollTick + 1 })),
 
   refreshAll: async () => {
-    const [patients, alerts, sim] = await Promise.all([
-      api.patients(),
-      api.alerts(),
-      api.simStatus(),
-    ]);
+    const [patients, alerts, sim, cameraAlerts, monitoring] =
+      await Promise.all([
+        api.patients(),
+        api.alerts(),
+        api.simStatus(),
+        // Fail-soft: a backend without the Stage 3 camera endpoints
+        // (e.g. the current production deploy) must not break refresh.
+        api.cameraAlerts().catch(() => [] as CameraAlert[]),
+        // Fail-soft likewise for the monitoring control: an older
+        // backend leaves monitoring null (unknown), never guessed.
+        api.monitoringStatus().catch(() => null),
+      ]);
     set({
       patients: Object.fromEntries(patients.map((p) => [p.display_id, p])),
       alerts,
       sim,
+      cameraAlerts,
+      monitoring,
     });
   },
 }));

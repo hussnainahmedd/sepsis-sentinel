@@ -223,3 +223,75 @@ export interface PerfPassMetrics {
   ws_publish_ms: number | null;
   phases: Record<string, number>;
 }
+
+/** Stage 3 (V2 camera channel): one active camera alert, as produced
+ *  by the backend NEWS2 / sepsis / cardiac / trend rules over
+ *  CAMERA_OCR readings. Deliberately carries NO disease probability. */
+export interface CameraAlertTrigger {
+  field: string;
+  current: number;
+  previous: number | null;
+  threshold: string;
+  detail: string;
+}
+
+export interface CameraAlert {
+  id: string;
+  patient_id: string;
+  camera_source: string;
+  kind: "news2" | "sepsis" | "cardiac" | "trend";
+  level: 1 | 2 | 3;
+  level_label: string;
+  title: string;
+  recommendation: string;
+  triggers: CameraAlertTrigger[];
+  news2: {
+    total: number;
+    complete: boolean;
+    basis: string;
+    per_parameter: Record<string, number>;
+    missing: string[];
+  } | null;
+  snapshot: Record<string, number>;
+  status: "ACTIVE" | "ACKNOWLEDGED" | "SILENCED";
+  raised_at: string;
+  updated_at: string;
+  acknowledged_by: string | null;
+  silenced_by: string | null;
+  channel: "CAMERA_OCR";
+}
+
+/** Latest camera-channel state for one patient (status endpoint /
+ *  camera.reading WS event payload). */
+export interface CameraReading {
+  patient_id: string;
+  channel: "LIVE" | "STALE" | "OFFLINE" | "STANDBY";
+  monitoring?: string;
+  note?: string;
+  camera_source?: string;
+  layout?: string | null;
+  freshness?: string;
+  values: Record<string, number>;
+  field_status?: Record<string, string>;
+  news2?: CameraAlert["news2"];
+  received_at_real?: string;
+  age_seconds?: number;
+}
+
+/** Manual monitoring control state (persisted server-side in the
+ *  simulation_sessions table; survives backend restarts). STANDBY
+ *  means the backend generates NO observations, predictions or
+ *  camera alerts — it is never a synonym for "patient is normal". */
+export interface MonitoringState {
+  state: "RUNNING" | "STANDBY";
+  session_id: number | null;
+  last_started_at: string | null;
+  last_stopped_at: string | null;
+  source: string;
+  worker_running: boolean;
+  /** Total stored observations (all channels), server-counted. */
+  observations_saved?: number;
+  /** MONITORING_MAX_OBSERVATIONS on the server; 0/absent = no cap. */
+  retention_max_observations?: number;
+  prototype: string;
+}

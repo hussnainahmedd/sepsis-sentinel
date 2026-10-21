@@ -56,6 +56,13 @@ class SimulationConfig:
     backfill_step_minutes: float = 5.0
     lab_interval_minutes: float = 120.0   # labs are infrequent, like real wards
     patient_count: int = 24
+    # SIMULATION_ENABLED: Set to "false" to disable the background simulation
+    # worker. Useful for preparing a standby backend without creating a
+    # duplicate simulation writer against the production database.
+    # Default: "true" (existing behavior preserved).
+    enabled: bool = field(
+        default_factory=lambda: os.getenv("SIMULATION_ENABLED", "true").lower() != "false"
+    )
 
 
 MODEL_VERSION = "DEMO-RISK-v1"
@@ -88,6 +95,15 @@ class Settings:
             "DATABASE_URL", "sqlite:///./sepsis_sentinel.db"
         )
     )
+    # Optional PostgreSQL schema isolation (staging-in-production-
+    # project mode). When DB_SCHEMA is set (e.g. "staging"), ALL
+    # tables, ORM queries and raw-SQL reads resolve inside that
+    # schema instead of "public" — see app/database/db.py. Unset
+    # (production, local dev, tests) = historical behavior, the
+    # "public" schema, byte-identical SQL.
+    db_schema: str | None = field(
+        default_factory=lambda: os.getenv("DB_SCHEMA", "").strip() or None
+    )
     cors_origins: list[str] = field(default_factory=lambda: _cors_origins())
     # Demo write-guard. When set, destructive demo endpoints require the
     # token (X-Demo-Token header or Bearer). Unset = open (local dev only).
@@ -111,12 +127,45 @@ class Settings:
     risk_model_mode: str = field(
         default_factory=lambda: os.getenv("RISK_MODEL_MODE", "demo").strip().lower()
     )
+    # Manual monitoring control: the state used when the database
+    # holds no monitoring session yet (first installation). Default
+    # "standby" — a fresh deployment generates NO observations,
+    # predictions or backfill until an operator starts monitoring
+    # from the dashboard. Deployments that must auto-start (the test
+    # suite, an unattended demo box) may set MONITORING_BOOT_STATE=
+    # running. Once any session exists, the persisted state wins and
+    # this value is ignored.
+    #
+    # It doubles as the RESTART RECOVERY POLICY: with the default
+    # ("standby"), a backend restart closes any session a previous
+    # process left open and boots in STANDBY (see
+    # monitoring.reconcile_on_boot). MONITORING_BOOT_STATE=running
+    # is the explicit opt-in policy under which a persisted open
+    # session resumes automatically after a restart.
+    monitoring_boot_state: str = field(
+        default_factory=lambda: os.getenv(
+            "MONITORING_BOOT_STATE", "standby").strip().lower()
+    )
+    # Retention safeguard: hard cap on total stored observations.
+    # When the cap is reached the worker auto-stops monitoring
+    # (audited, reason "retention_cap") instead of growing the
+    # database without bound. 0 = no cap (default). Set via
+    # MONITORING_MAX_OBSERVATIONS.
+    monitoring_max_observations: int = field(
+        default_factory=lambda: int(
+            os.getenv("MONITORING_MAX_OBSERVATIONS", "0") or 0)
+    )
 
     def __post_init__(self):
         if self.risk_model_mode not in ("demo", "parallel", "v1"):
             raise ValueError(
                 "RISK_MODEL_MODE must be one of demo|parallel|v1, "
                 f"got {self.risk_model_mode!r}"
+            )
+        if self.monitoring_boot_state not in ("standby", "running"):
+            raise ValueError(
+                "MONITORING_BOOT_STATE must be standby|running, "
+                f"got {self.monitoring_boot_state!r}"
             )
 
 

@@ -1,6 +1,8 @@
 import type {
-  Analytics, ClinicalAlert, DashboardSummary, HealthStatus, Observation, Patient,
-  ResetAccepted, ResetStatus, RiskPoint, SimStatus, SystemStatus, TimelineEvent,
+  Analytics, CameraAlert, CameraReading, ClinicalAlert, DashboardSummary,
+  MonitoringState,
+  HealthStatus, Observation, Patient, ResetAccepted, ResetStatus, RiskPoint,
+  SimStatus, SystemStatus, TimelineEvent,
 } from "../types/contracts";
 import { getDemoToken } from "./demoToken";
 
@@ -161,6 +163,24 @@ export const api = {
     protectedReq<ClinicalAlert>(`/api/v1/alerts/${id}/acknowledge`, {
       method: "POST", body: JSON.stringify({ actor }),
     }),
+  /** Stage 3 camera channel (parallel CAMERA_OCR alerts). */
+  cameraAlerts: () =>
+    req<{ alerts: CameraAlert[] }>("/api/v1/camera/alerts")
+      .then((r) => r.alerts),
+  cameraStatus: (patientId: string) =>
+    req<CameraReading>(`/api/v1/camera/status/${patientId}`),
+  cameraAcknowledge: (id: string, actor = "Demo Clinician") =>
+    protectedReq<CameraAlert>(`/api/v1/camera/alerts/${id}/acknowledge`, {
+      method: "POST", body: JSON.stringify({ actor }),
+    }),
+  cameraSilence: (id: string, actor = "Demo Clinician") =>
+    protectedReq<CameraAlert>(`/api/v1/camera/alerts/${id}/silence`, {
+      method: "POST", body: JSON.stringify({ actor }),
+    }),
+  cameraResolve: (id: string, actor = "Demo Clinician") =>
+    protectedReq<CameraAlert>(`/api/v1/camera/alerts/${id}/resolve`, {
+      method: "POST", body: JSON.stringify({ actor }),
+    }),
   escalate: (id: number, actor = "Demo Clinician") =>
     protectedReq<ClinicalAlert>(`/api/v1/alerts/${id}/escalate`, {
       method: "POST", body: JSON.stringify({ actor }),
@@ -171,6 +191,19 @@ export const api = {
   /** Phase 4 Stage 3A: backend health incl. perf_diagnostics flag. */
   health: () => req<HealthStatus>("/api/v1/health"),
   simStatus: () => req<SimStatus>("/api/v1/simulation/status"),
+  /** Manual monitoring control (master Start/Stop). The state is
+   *  persisted server-side and survives backend restarts. */
+  monitoringStatus: () => req<MonitoringState>("/api/v1/monitoring/status"),
+  monitoringStart: (actor = "Dashboard Operator") =>
+    protectedReq<MonitoringState>("/api/v1/monitoring/start", {
+      method: "POST",
+      body: JSON.stringify({ actor }),
+    }),
+  monitoringStop: (actor = "Dashboard Operator") =>
+    protectedReq<MonitoringState>("/api/v1/monitoring/stop", {
+      method: "POST",
+      body: JSON.stringify({ actor }),
+    }),
   simStart: () => req<SimStatus>("/api/v1/simulation/start", { method: "POST" }),
   simPause: () => req<SimStatus>("/api/v1/simulation/pause", { method: "POST" }),
   simResume: () => req<SimStatus>("/api/v1/simulation/resume", { method: "POST" }),

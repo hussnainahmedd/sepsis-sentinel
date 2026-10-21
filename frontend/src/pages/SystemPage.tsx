@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Gauge, KeyRound, Pause, Play, Zap } from "lucide-react";
+import { Activity, Gauge, KeyRound, Pause, Play, Zap } from "lucide-react";
 import { api, demoErrorMessage } from "../services/api";
 import {
   clearDemoToken, hasDemoToken, setDemoToken,
@@ -7,8 +7,9 @@ import {
 import { useClinicalStore } from "../stores/clinicalStore";
 import { selectShowcasePatient } from "../utils/demoPatient";
 import { useResetFlow } from "../hooks/useResetFlow";
-import type { SystemStatus } from "../types/contracts";
+import type { MonitoringState, SystemStatus } from "../types/contracts";
 import { Button, EmptyState, Skeleton } from "../components/ui";
+import { useMonitoringActions } from "../components/MonitoringControls";
 import { fmtClock } from "../utils/format";
 
 /** Demo Access: password-style token entry for protected demo controls.
@@ -124,6 +125,156 @@ function SpeedControl() {
   );
 }
 
+/** Manual monitoring control — the master Start/Stop switch for
+ *  ALL data generation. The state is persisted server-side and
+ *  survives backend restarts; STANDBY is the first-install default
+ *  so an idle deployment produces no observations, predictions or
+ *  camera alerts (and no database growth) until an operator starts
+ *  it. Demonstration control for a simulated hospital — NOT a
+ *  clinical safety mechanism. */
+export function MonitoringPanel({
+  state,
+}: {
+  /** Optional injected state (tests); defaults to the live store. */
+  state?: MonitoringState | null;
+} = {}) {
+  const storeMonitoring = useClinicalStore((s) => s.monitoring);
+  const monitoring = state !== undefined ? state : storeMonitoring;
+  const setMonitoring = useClinicalStore((s) => s.setMonitoring);
+  const { busy, confirmingStop, setConfirmingStop, notice, start, stop } =
+    useMonitoringActions();
+
+  useEffect(() => {
+    let cancelled = false;
+    api.monitoringStatus()
+      .then((m) => !cancelled && setMonitoring(m))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const running = monitoring?.state === "RUNNING";
+  return (
+    <section className="panel p-5" aria-label="Monitoring control">
+      <h2 className="flex items-center gap-2 font-display text-[15px] font-semibold text-fog-100">
+        <Activity size={15} /> Monitoring Control
+        <span className="ml-1 rounded-full border border-line px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-fog-500">
+          Demonstration only
+        </span>
+      </h2>
+
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <span
+          className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-[13px] font-semibold ${
+            monitoring === null
+              ? "bg-fog-800 text-fog-400"
+              : running
+                ? "bg-emerald-500/15 text-emerald-300"
+                : "bg-amber-500/15 text-amber-300"
+          }`}
+          role="status"
+        >
+          <span
+            className={`h-2 w-2 rounded-full ${
+              monitoring === null
+                ? "bg-fog-500"
+                : running
+                  ? "bg-emerald-400"
+                  : "bg-amber-400"
+            }`}
+          />
+          {monitoring === null
+            ? "STATUS UNKNOWN"
+            : running
+              ? "MONITORING RUNNING"
+              : "STANDBY — NOT MONITORING"}
+        </span>
+        {monitoring?.last_started_at && (
+          <span className="text-xs text-fog-500">
+            Last started: {fmtClock(monitoring.last_started_at)}
+          </span>
+        )}
+        {monitoring?.last_stopped_at && (
+          <span className="text-xs text-fog-500">
+            Last stopped: {fmtClock(monitoring.last_stopped_at)}
+          </span>
+        )}
+      </div>
+
+      <div className="mt-3 space-y-1.5 text-[13px] leading-relaxed text-fog-400">
+        <p>
+          <strong className="text-fog-200">Running:</strong> the simulator
+          generates observations, risk predictions and V1 scores; patient
+          turnover is active; the camera channel accepts OCR readings and
+          raises alerts with audible alarms.
+        </p>
+        <p>
+          <strong className="text-fog-200">Standby:</strong> ALL generation
+          stops — no new observations, predictions, turnover or camera
+          alerts, and no database growth. Existing patients and history
+          are preserved and remain viewable. Camera readings are paused,
+          never shown as normal. Use standby whenever the demonstration
+          is idle to stop database and egress usage.
+        </p>
+        <p className="text-fog-500">
+          This control operates a SIMULATED hospital demonstration. It is
+          not a clinical safety mechanism and must never be relied on for
+          real patient care.
+        </p>
+      </div>
+
+      <div className="mt-3 flex flex-wrap gap-2">
+        {!running && (
+          <Button
+            variant="primary"
+            disabled={busy || monitoring === null}
+            onClick={start}
+          >
+            <Play size={14} /> Start Monitoring
+          </Button>
+        )}
+        {running && !confirmingStop && (
+          <Button
+            variant="secondary"
+            disabled={busy}
+            onClick={() => setConfirmingStop(true)}
+          >
+            <Pause size={14} /> Stop Monitoring
+          </Button>
+        )}
+        {running && confirmingStop && (
+          <>
+            <span className="self-center text-[13px] text-amber-300">
+              Stop all monitoring and data generation?
+            </span>
+            <Button
+              variant="primary"
+              disabled={busy}
+              onClick={stop}
+            >
+              Confirm Stop
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={busy}
+              onClick={() => setConfirmingStop(false)}
+            >
+              Cancel
+            </Button>
+          </>
+        )}
+      </div>
+      {notice && (
+        <p className="mt-2 text-xs text-fog-500" aria-live="polite">
+          {notice}
+        </p>
+      )}
+    </section>
+  );
+}
+
 export default function SystemPage() {
   const sim = useClinicalStore((s) => s.sim);
   const pollTick = useClinicalStore((s) => s.pollTick);
@@ -166,6 +317,8 @@ export default function SystemPage() {
           Operational health of the prototype — services, simulation control and the audit log.
         </p>
       </div>
+
+      <MonitoringPanel />
 
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <section className="panel overflow-hidden">

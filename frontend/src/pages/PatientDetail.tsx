@@ -1,15 +1,19 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, FlaskConical, Zap } from "lucide-react";
+import { ArrowLeft, FlaskConical, Monitor, Zap } from "lucide-react";
 import { api, demoErrorMessage } from "../services/api";
 import { useClinicalStore } from "../stores/clinicalStore";
 import type { Observation, RiskPoint, TimelineEvent } from "../types/contracts";
 import { RiskTrajectoryChart, VitalChart } from "../components/charts";
+import { BedsideMonitor, topActiveAlert } from "../components/BedsideMonitor";
+import { CameraPanel } from "../components/CameraAlerts";
+import { MonitoringStandbyBanner } from "../components/MonitoringControls";
 import { ExplainPanel } from "../components/ExplainPanel";
 import { DualRiskNote } from "../components/DualRiskNote";
 import { V1Panel } from "../components/V1Status";
 import { Button, EmptyState, RiskBadge, Skeleton, TrendIndicator } from "../components/ui";
 import { fmtAgo, fmtClock, fmtVital, RISK_META } from "../utils/format";
+import { patientViewState } from "../utils/patientViewState";
 import { cn } from "../utils/cn";
 
 const WINDOWS = [
@@ -63,7 +67,16 @@ export default function PatientDetail() {
   const patient = useClinicalStore((s) => (id ? s.patients[id] : undefined));
   const simTime = useClinicalStore((s) => s.sim?.sim_time ?? null);
   const pollTick = useClinicalStore((s) => s.pollTick);
+  const connected = useClinicalStore((s) => s.connected);
+  const lastDataAt = useClinicalStore((s) => s.lastDataAt);
+  const alerts = useClinicalStore((s) => s.alerts);
+  const cameraReading = useClinicalStore(
+    (s) => (id ? s.cameraByPatient[id] : undefined));
+  const cameraAlerts = useClinicalStore((s) => s.cameraAlerts);
+  const loaded = useClinicalStore((s) => s.loaded);
+  const loadError = useClinicalStore((s) => s.loadError);
 
+  const [tab, setTab] = useState<"overview" | "monitor">("overview");
   const [hours, setHours] = useState(6);
   const [riskHistory, setRiskHistory] = useState<RiskPoint[]>([]);
   const [observations, setObservations] = useState<Observation[]>([]);
@@ -95,6 +108,23 @@ export default function PatientDetail() {
       cancelled = true;
     };
   }, [id, hours, patient?.risk_level, pollTick]);
+
+  // Stage 3: seed the camera panel from the status endpoint; live
+  // camera.reading WS events keep it fresh after that. Fail-soft: a
+  // backend without camera endpoints leaves the panel UNAVAILABLE.
+  const setCameraReading = useClinicalStore((s) => s.setCameraReading);
+  useEffect(() => {
+    if (!id) return;
+    let cancelled = false;
+    api.cameraStatus(id)
+      .then((reading) => {
+        if (!cancelled) setCameraReading(id, reading);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [id, pollTick, setCameraReading]);
 
   const latestByType = useMemo(() => {
     const map = new Map<string, Observation>();
@@ -161,9 +191,19 @@ export default function PatientDetail() {
   if (!id) return null;
 
   if (!patient) {
+    const view = patientViewState(false, loaded, loadError);
     return (
       <div className="panel">
-        <EmptyState title="Patient not found" detail="This bed is not part of the simulated hospital census." />
+        {view === "connection-failed" ? (
+          <EmptyState
+            title="Connection failed"
+            detail={`Live patient data could not be loaded, so this patient's status is unknown. ${loadError}`}
+          />
+        ) : view === "loading" ? (
+          <EmptyState title="Loading patient…" detail="Connecting to the live census." />
+        ) : (
+          <EmptyState title="Patient not found" detail="This bed is not part of the simulated hospital census." />
+        )}
       </div>
     );
   }
@@ -184,6 +224,10 @@ export default function PatientDetail() {
       <Link to="/patients" className="inline-flex items-center gap-1.5 text-[13px] text-fog-400 hover:text-fog-100">
         <ArrowLeft size={14} /> All patients
       </Link>
+
+      {/* Monitoring standby: visible + actionable from the patient
+          view — no new data is generated while standby is on. */}
+      <MonitoringStandbyBanner />
 
       {/* header */}
       <section className="panel p-5">
@@ -277,8 +321,64 @@ export default function PatientDetail() {
         </div>
       </section>
 
+      {/* view tabs: overview / bedside monitor */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1" role="tablist" aria-label="Patient view">
+          <button
+            role="tab"
+            aria-selected={tab === "overview"}
+            onClick={() => setTab("overview")}
+            className={cn(
+              "rounded-lg px-3 py-1.5 text-[13px] font-medium",
+              tab === "overview"
+                ? "bg-ink-750 text-fog-100"
+                : "text-fog-400 hover:text-fog-100",
+            )}
+          >
+            Overview
+          </button>
+          <button
+            role="tab"
+            aria-selected={tab === "monitor"}
+            onClick={() => setTab("monitor")}
+            className={cn(
+              "rounded-lg px-3 py-1.5 text-[13px] font-medium",
+              tab === "monitor"
+                ? "bg-ink-750 text-fog-100"
+                : "text-fog-400 hover:text-fog-100",
+            )}
+          >
+            Bedside Monitor
+          </button>
+        </div>
+        {tab === "monitor" && (
+          <Link
+            to={`/patients/${patient.display_id}/monitor`}
+            className="inline-flex items-center gap-1.5 text-[13px] font-medium text-clinical-400 hover:text-clinical-300"
+          >
+            <Monitor size={14} /> Open full-screen monitor
+          </Link>
+        )}
+      </div>
+
+      {tab === "monitor" ? (
+        <BedsideMonitor
+          patient={patient}
+          simTime={simTime}
+          connected={connected}
+          stale={!connected || Date.now() - lastDataAt > 90_000}
+          activeAlert={topActiveAlert(alerts, patient.display_id)}
+        />
+      ) : (
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
         <div className="space-y-4">
+          {/* Stage 3: camera OCR channel (parallel, never overwrites
+              the simulator vitals shown elsewhere on this page) */}
+          <CameraPanel
+            reading={cameraReading ?? null}
+            alerts={cameraAlerts.filter(
+              (a) => a.patient_id === patient.display_id)}
+          />
           {/* risk trajectory */}
           <section className="panel p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -392,6 +492,7 @@ export default function PatientDetail() {
           </section>
         </div>
       </div>
+      )}
     </div>
   );
 }
