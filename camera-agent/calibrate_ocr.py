@@ -32,7 +32,7 @@ from camera_agent.errors import CameraError
 from camera_agent.extractor import VitalSignExtractor
 from camera_agent.layouts import Calibration, RoiAdjust
 from camera_agent.ocr_engine import TesseractEngine
-from camera_agent.screen import detect_screen_quad, warp_screen
+from camera_agent.screen import prepare_screen
 
 _LAYOUT_ARG = {"normal": "NORMAL_MONITOR", "ocr": "OCR_MODE"}
 
@@ -103,13 +103,16 @@ def main() -> int:
             source.close()
 
     layout = _LAYOUT_ARG[args.layout]
-    extractor = VitalSignExtractor(TesseractEngine(), calibration)
+    engine = TesseractEngine()
+    extractor = VitalSignExtractor(engine, calibration)
     result = extractor.extract(image, layout=layout,
                                frame_source="calibration")
-    warped, detected = warp_screen(image, detect_screen_quad(image))
+    warped, detected, degrees, _m = prepare_screen(image, engine)
     annotated = annotate_warped(warped, result, calibration)
     cv2.imwrite(args.out, annotated)
-    print(f"screen_detected={detected} layout={layout}")
+    print(f"screen_detected={detected} layout={layout} "
+          f"orientation_corrected={degrees}deg"
+          + ("" if detected else "  [SCREEN_NOT_FOUND]"))
     for r in result.readings:
         print(f"  {r.group:18} {str(r.values):42} [{r.status}] "
               f"raw={r.raw_text!r}")

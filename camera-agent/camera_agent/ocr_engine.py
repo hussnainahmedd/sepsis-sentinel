@@ -77,6 +77,37 @@ class TesseractEngine:
         return parse_tsv(proc.stdout.decode("utf-8", "replace"))
 
 
+    def orientation(self, image: np.ndarray) -> int | None:
+        """Tesseract OSD: degrees to rotate the image CLOCKWISE so its
+        text stands upright (0/90/180/270), or None when OSD cannot
+        tell. OSD frequently fails on monitor imagery (sparse, huge
+        glyphs — "Too few characters"), so None is a normal outcome
+        and callers must have a fallback; a number is only returned
+        when OSD completed and reported one.
+        """
+        ok, png = cv2.imencode(".png", image)
+        if not ok:
+            return None
+        try:
+            proc = subprocess.run(
+                [self.binary, "stdin", "stdout", "--psm", "0"],
+                input=png.tobytes(), capture_output=True,
+                timeout=self.timeout_s)
+        except (subprocess.TimeoutExpired, FileNotFoundError):
+            return None
+        if proc.returncode != 0:
+            return None
+        for line in proc.stdout.decode("utf-8", "replace").splitlines():
+            key, _, value = line.partition(":")
+            if key.strip() == "Rotate":
+                try:
+                    deg = int(value.strip())
+                except ValueError:
+                    return None
+                return deg if deg in (0, 90, 180, 270) else None
+        return None
+
+
 def parse_tsv(tsv: str) -> OcrResult:
     """Parse tesseract TSV output into text + mean word confidence."""
     words: list[tuple[str, float]] = []

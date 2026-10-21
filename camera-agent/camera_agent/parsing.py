@@ -83,6 +83,30 @@ def parse_bp_group(text: str) -> Parsed | None:
     return None
 
 
+def parse_bp_part(text: str, part: str) -> Parsed | None:
+    """Parse ONE side of the BP pair from its sub-region crop.
+
+    The systolic and diastolic sub-region crops overlap at the
+    separator, so each side's text may contain the other side's
+    digits. The separator is the anchor: systolic is the number
+    BEFORE the first "/", diastolic the number AFTER it. Only when
+    no separator is visible does the parser fall back to the first
+    number in the crop (the crop is positioned over that side).
+    """
+    t = _numeric_text(text)
+    if part == "sys":
+        m = re.search(r"(\d{2,3})\s*[/|\\]", t)
+        if m:
+            return Parsed({"systolic_bp": float(m.group(1))})
+        v = _first_int(t)
+        return Parsed({"systolic_bp": float(v)}) if v is not None else None
+    m = re.search(r"[/|\\]\s*(\d{2,3})", t)
+    if m:
+        return Parsed({"diastolic_bp": float(m.group(1))})
+    v = _first_int(t)
+    return Parsed({"diastolic_bp": float(v)}) if v is not None else None
+
+
 def parse_map_group(text: str) -> Parsed | None:
     t = _numeric_text(text.upper().replace("MAP", " MAP "))
     m = re.search(r"MAP[^0-9]*(\d{2,3})", t)
@@ -105,6 +129,10 @@ def parse_group(kind: str, group: str, text: str) -> Parsed | None:
         return parse_decimal_group(text, field)
     if kind == "bp":
         return parse_bp_group(text)
+    if kind == "bp_sys":
+        return parse_bp_part(text, "sys")
+    if kind == "bp_dia":
+        return parse_bp_part(text, "dia")
     if kind == "map":
         return parse_map_group(text)
     return None

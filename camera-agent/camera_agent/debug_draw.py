@@ -34,24 +34,30 @@ def annotate_warped(warped: np.ndarray, result: ExtractionResult,
                     (24, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.9,
                     (60, 60, 230), 2)
         return out
-    specs = {s.group: s for s in cal.rois(result.layout)}
-    for reading in result.readings:
-        spec = specs.get(reading.group)
-        if spec is None:
+    by_group = {r.group: r for r in result.readings}
+    # Draw EVERY spec — blood pressure has two (systolic/diastolic)
+    # sharing one merged reading.
+    for spec in cal.rois(result.layout):
+        reading = by_group.get(spec.group)
+        if reading is None:
             continue
         x0, y0, x1, y1 = spec.pixels(w, h)
         color = _STATUS_COLORS.get(reading.status, (255, 255, 255))
         cv2.rectangle(out, (x0, y0), (x1, y1),
-                      GROUP_COLORS.get(reading.group, (255, 255, 255)), 2)
+                      GROUP_COLORS.get(spec.group, (255, 255, 255)), 2)
         vals = ", ".join(f"{k}={v:g}" for k, v in reading.values.items())
         conf = (f"{reading.confidence:.0f}%" if reading.confidence is not None
                 else "—")
-        label = f"{reading.group}: {vals or reading.raw_text!r} " \
+        label = f"{spec.group}: {vals or reading.raw_text!r} " \
                 f"[{reading.status} c={conf}]"
         cv2.putText(out, label, (x0 + 4, max(16, y0 - 8)),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.52, color, 1,
                     cv2.LINE_AA)
-    header = f"layout={result.layout} screen_detected={result.screen_detected}"
+    header = (f"layout={result.layout} "
+              f"screen_detected={result.screen_detected}"
+              + ("" if result.screen_detected else "  [SCREEN_NOT_FOUND]")
+              + f" orientation_corrected="
+                f"{result.orientation_corrected}deg")
     cv2.putText(out, header, (16, h - 14), cv2.FONT_HERSHEY_SIMPLEX,
                 0.6, (230, 230, 230), 1, cv2.LINE_AA)
     return out

@@ -202,3 +202,24 @@ No numerical probability of sepsis or heart attack is ever computed
 or displayed from these thresholds. All thresholds are
 demonstration values requiring qualified clinical review before
 any real hospital use. Research prototype — not for clinical use.
+
+## Known limitations
+
+- **Normal Mode MAP confidence.** In the Normal bedside layout, MAP is
+  micro-print inside the NIBP tile ("MMHG · MAP 68") and Tesseract's
+  token confidence for it is typically ~0 even when the digits are read
+  correctly. Such a read is accepted ONLY when it agrees with the
+  BP-derived MAP, (systolic + 2 × diastolic) / 3, within tolerance. A
+  MAP accepted this way is a **calculated corroboration, not an
+  independently OCR-confirmed value**: the reading's detail string says
+  so, and the observation payload carries
+  `"derived_corroboration": true` on the MAP field. The derivation
+  never substitutes for a read — if the printed MAP cannot be read at
+  all, MAP stays MISSING; if it disagrees with the BP calculation, it
+  is rejected as INCONSISTENT. In OCR Mode, MAP is large print and is
+  read independently at normal confidence.
+- OCR accuracy figures in this project are measured on the committed
+  real-frame fixtures and the synthetic benchmark; a different monitor,
+  camera distance, or lighting can change them. Re-run
+  `capture_debug.py` against the actual rig before trusting a new
+  setup.

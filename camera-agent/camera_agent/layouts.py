@@ -7,29 +7,45 @@ required):
     with animated waveforms. Values live in the right-hand tiles of
     each waveform row (HR, SpO2, RESP) and in the bottom tile row
     (NIBP + its MAP figure, TEMP).
-  * OCR_MODE — the optional fixed six-tile grid (calibration,
-    accuracy testing, fallback). Values sit in the middle band of
-    each tile.
+  * OCR_MODE — the optional fixed grid (calibration, accuracy
+    testing, fallback): TWO columns x THREE rows — HEART RATE | SPO2,
+    BLOOD PRESSURE | RESP RATE, TEMPERATURE | MAP — with the label
+    above and the unit below each left-aligned value.
 
 All rects are fractions (x0, y0, x1, y1) of the canonical warped
 image, whose reference frame is the monitor's CONTENT HULL (see
 screen.py): hull x=0 sits at the leftmost bright content (waveform
 labels), x=1 at the rightmost (header status text), y=0 at the
-header text, y=1 at the bottom unit lines. The fractions below were
-converted from the BedsideMonitor component's card geometry through
-that hull mapping (hull ≈ card x 0.018..0.956, y 0.020..0.950), NOT
-read from the app's data. A phone photographing the screen at a
-slight angle is rectified by the warp before these fractions apply.
+header text, y=1 at the bottom unit lines.
+
+The fractions below were MEASURED on real camera frames from the
+physical rig (OnePlus 8 photographing the deployed app, warped by
+this pipeline) — digit bounding boxes per field — and cross-checked
+against the synthetic renders, which mimic the same geometry. An
+earlier table derived from design geometry alone misread the real
+frames: it assumed a 3x2 OCR grid and wrong tile positions.
+
+Blood pressure is read as TWO sub-regions (systolic / diastolic,
+kinds "bp_sys" / "bp_dia") whose crops overlap at the separator;
+the parsers are slash-aware (systolic = number before "/",
+diastolic = number after "/"), so the overlap is harmless and the
+pair is joined back into one blood_pressure reading by the
+extractor. Fixed split fractions alone would misplace the boundary
+whenever the digit count changes ("99/61" vs "118/76").
 
 Per-layout, per-field nudges (calibration.json) translate/scale a
 rect about its centre, so a different laptop, browser zoom or camera
 position can be calibrated without code changes. See calibrate_ocr.py.
 
-NORMAL_MONITOR MAP note: in the normal layout MAP is printed small in
-the NIBP tile's unit line ("MMHG · MAP 90"). Its ROI is attempted like
-any other, but small print through a camera is genuinely hard — expect
-lower success than the big digits; failures surface as MISSING, never
-as invented values.
+NORMAL_MONITOR MAP note: in the normal layout MAP is printed small
+in the NIBP tile's unit line ("MMHG · MAP 90"), directly under the
+BP digits. Its ROI is the thin slice below the digit bottoms, read
+with a dedicated crisp/fixed-threshold preprocessing variant (see
+extractor.py). Small print through a camera is genuinely hard —
+expect lower success than the big digits; failures surface as
+MISSING/MALFORMED, never as invented values, and a low-confidence
+MAP that agrees with the BP-derived MAP is corroborated (see
+extractor._apply_consistency).
 """
 from __future__ import annotations
 
@@ -67,7 +83,7 @@ GROUP_COLORS: dict[str, tuple[int, int, int]] = {
 class RoiSpec:
     group: str
     rect: tuple[float, float, float, float]  # x0, y0, x1, y1 fractions
-    kind: str  # "int" | "decimal" | "bp" | "map"
+    kind: str  # "int" | "decimal" | "bp" | "bp_sys" | "bp_dia" | "map"
 
     def pixels(self, width: int, height: int) -> tuple[int, int, int, int]:
         x0, y0, x1, y1 = self.rect
@@ -75,22 +91,31 @@ class RoiSpec:
                 int(x1 * width), int(y1 * height))
 
 
+# Measured on the real rig's warped frames (digit bboxes, with
+# margins). Waveform-row values sit at hull x 0.75-0.92; the bottom
+# tiles hold the BP pair (x 0.06-0.34) and TEMP (x 0.54-0.72).
 _NORMAL = [
-    RoiSpec("heart_rate", (0.838, 0.072, 1.000, 0.285), "int"),
-    RoiSpec("spo2", (0.838, 0.329, 1.000, 0.541), "int"),
-    RoiSpec("respiratory_rate", (0.838, 0.585, 1.000, 0.798), "int"),
-    RoiSpec("blood_pressure", (0.000, 0.802, 0.318, 0.970), "bp"),
-    RoiSpec("temperature", (0.485, 0.802, 0.765, 0.970), "decimal"),
-    RoiSpec("map", (0.000, 0.920, 0.340, 1.000), "map"),
+    RoiSpec("heart_rate", (0.725, 0.200, 0.945, 0.350), "int"),
+    RoiSpec("spo2", (0.725, 0.425, 0.935, 0.565), "int"),
+    RoiSpec("respiratory_rate", (0.725, 0.640, 0.945, 0.790), "int"),
+    RoiSpec("blood_pressure", (0.015, 0.845, 0.320, 0.985), "bp_sys"),
+    RoiSpec("blood_pressure", (0.100, 0.845, 0.365, 0.985), "bp_dia"),
+    RoiSpec("temperature", (0.510, 0.855, 0.750, 0.985), "decimal"),
+    # The "MMHG · MAP 68" micro-print line under the BP digits.
+    RoiSpec("map", (0.020, 0.970, 0.280, 1.000), "map"),
 ]
 
+# Real OCR grid: 2 columns x 3 rows; values left-aligned in tiles.
+# Digit bands (hull fractions): rows y 0.22-0.34 / 0.51-0.65 /
+# 0.83-0.94; left column x from 0.06, right column x from 0.54.
 _OCR = [
-    RoiSpec("heart_rate", (0.000, 0.187, 0.318, 0.410), "int"),
-    RoiSpec("spo2", (0.355, 0.187, 0.672, 0.410), "int"),
-    RoiSpec("blood_pressure", (0.710, 0.187, 1.000, 0.410), "bp"),
-    RoiSpec("respiratory_rate", (0.000, 0.662, 0.318, 0.885), "int"),
-    RoiSpec("temperature", (0.355, 0.662, 0.672, 0.885), "decimal"),
-    RoiSpec("map", (0.710, 0.662, 1.000, 0.885), "int"),
+    RoiSpec("heart_rate", (0.030, 0.190, 0.270, 0.365), "int"),
+    RoiSpec("spo2", (0.490, 0.190, 0.720, 0.360), "int"),
+    RoiSpec("blood_pressure", (0.035, 0.485, 0.330, 0.680), "bp_sys"),
+    RoiSpec("blood_pressure", (0.130, 0.485, 0.455, 0.680), "bp_dia"),
+    RoiSpec("respiratory_rate", (0.490, 0.495, 0.720, 0.665), "int"),
+    RoiSpec("temperature", (0.030, 0.800, 0.335, 0.970), "decimal"),
+    RoiSpec("map", (0.490, 0.800, 0.720, 0.970), "int"),
 ]
 
 LAYOUT_ROIS: dict[str, list[RoiSpec]] = {

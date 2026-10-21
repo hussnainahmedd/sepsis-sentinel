@@ -109,7 +109,7 @@ def _wave_points(kind: str, x0: int, x1: int, cy: int, amp: int,
 
 
 def render_monitor(values: dict | None = None, layout: str = NORMAL_MONITOR,
-                   alarm: bool = False,
+                   alarm: bool = True,
                    size: tuple[int, int] = (W, H)) -> np.ndarray:
     """Render one monitor screen image (BGR ndarray, like a Frame)."""
     values = {**DEFAULT_VALUES, **(values or {})}
@@ -135,6 +135,9 @@ def render_monitor(values: dict | None = None, layout: str = NORMAL_MONITOR,
            fill=(80, 255, 140))
     yy = 0.152
     if alarm:
+        # The real app shows this banner for the deteriorating demo
+        # patient, and it is part of the geometry the camera sees
+        # (it pushes every row down) — render it by default.
         d.rectangle([X(0.012), Y(yy), X(0.988), Y(yy + 0.046)],
                     fill=(190, 20, 30))
         d.text((X(0.025), Y(yy + 0.008)), "CRITICAL ALERT — Sepsis risk rising",
@@ -157,46 +160,73 @@ def render_monitor(values: dict | None = None, layout: str = NORMAL_MONITOR,
     return cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
 
 
+def _draw_pitched(d: ImageDraw.ImageDraw, x: float, cy: float, text: str,
+                  font, pitch_px: float, fill) -> None:
+    """Draw a value string char-by-char at a fixed pitch (px).
+
+    The real monitor's digit font is wider than DejaVu Sans Mono at
+    the same height; per-char placement reproduces the real digit
+    spacing so synthetic frames share the real frames' geometry.
+    """
+    for i, ch in enumerate(text):
+        d.text((x + i * pitch_px, cy), ch, font=font, fill=fill,
+               anchor="lm")
+
+
 def _render_normal(d: ImageDraw.ImageDraw, values: dict, X, Y, sy,
                    top: float) -> None:
+    # Row centres measured from the real app (hull fractions of the
+    # warped camera frame, converted back to render fractions):
+    # ECG 0.345, SpO2 0.529, RESP 0.712; bottom tiles centred 0.885.
     rows = [
-        ("ECG", "ecg", C_HR, _fmt(values, "heart_rate"), "BPM", 0.254),
-        ("SpO2", "pleth", C_SPO2, _fmt(values, "spo2"), "%", 0.458),
+        ("ECG", "ecg", C_HR, _fmt(values, "heart_rate"), "BPM",
+         top + 0.147, 0.70),
+        ("SpO2", "pleth", C_SPO2, _fmt(values, "spo2"), "%",
+         top + 0.331, 0.70),
         ("RESP", "resp", C_RESP, _fmt(values, "respiratory_rate"),
-         "BREATHS/MIN", 0.662),
+         "BREATHS/MIN", top + 0.514, 0.76),
     ]
     big = _font("mono_bold", int(74 * sy))
     small = _font("sans_bold", int(13 * sy))
-    for label, kind, color, value, unit, cy_frac in rows:
-        cy = Y(cy_frac + (top - 0.152))
-        pts = _wave_points(kind, int(X(0.03)), int(X(0.80)), int(cy),
+    for label, kind, color, value, unit, cy_frac, wave_x1 in rows:
+        cy = Y(cy_frac)
+        pts = _wave_points(kind, int(X(0.03)), int(X(wave_x1)), int(cy),
                            int(52 * sy))
         d.line(pts, fill=color, width=max(2, int(2.4 * sy)))
         d.text((X(0.03), cy - 78 * sy), label, font=small, fill=color)
-        d.text((X(0.832), cy), value, font=big, fill=color, anchor="lm")
-        d.text((X(0.832), cy + 52 * sy), unit, font=small, fill=color)
-    # Bottom tiles: NIBP (+ MAP in the unit line), TEMP
-    mid = _font("mono_bold", int(62 * sy))
+        # Values are RIGHT-aligned in the real app (tile at the
+        # row's right edge), label above them, unit below.
+        d.text((X(0.868), cy), value, font=big, fill=color, anchor="rm")
+        d.text((X(0.868), cy + 52 * sy), unit, font=small, fill=color,
+               anchor="ra")
+    # Bottom tiles: NIBP (+ MAP in the unit line under the digits),
+    # TEMP — digit pitch/positions matched to the real app.
+    big2 = _font("mono_bold", int(88 * sy))
     unit_font = _font("sans", int(15 * sy))
-    by = Y(0.838)
-    d.text((X(0.03), by - 58 * sy), "NIBP", font=small, fill=C_NIBP)
-    d.text((X(0.03), by), _bp_text(values), font=mid, fill=C_NIBP,
-           anchor="lm")
+    by = Y(top + 0.687)
+    d.text((X(0.055), by - 58 * sy), "NIBP", font=small, fill=C_NIBP)
+    _draw_pitched(d, X(0.055), by, _bp_text(values), big2, 59 * sy,
+                  C_NIBP)
     mapv = values.get("mean_arterial_pressure")
     map_txt = f"MMHG · MAP {int(round(mapv))}" if mapv is not None else "MMHG"
-    d.text((X(0.03), Y(0.90)), map_txt, font=unit_font, fill=C_NIBP)
-    d.text((X(0.515), by - 58 * sy), "TEMP", font=small, fill=C_TEMP)
-    d.text((X(0.515), by), _fmt(values, "temperature", 1), font=mid,
-           fill=C_TEMP, anchor="lm")
-    d.text((X(0.515), by + 50 * sy), "°C", font=small, fill=C_TEMP)
+    d.text((X(0.055), Y(top + 0.730)), map_txt, font=unit_font,
+           fill=C_NIBP)
+    d.text((X(0.53), by - 58 * sy), "TEMP", font=small, fill=C_TEMP)
+    _draw_pitched(d, X(0.53), by, _fmt(values, "temperature", 1), big2,
+                  59 * sy, C_TEMP)
+    d.text((X(0.53), by + 44 * sy), "°C", font=small, fill=C_TEMP)
 
 
 def _render_ocr(d: ImageDraw.ImageDraw, values: dict, X, Y, sy,
                 top: float) -> None:
+    # The real OCR Mode grid is TWO columns x THREE rows (row-major:
+    # HR | SpO2, BP | RESP, TEMP | MAP), labels above the values,
+    # units below — geometry matched to the real app so the same
+    # ROIs serve synthetic and camera frames.
     grid_top = top
     grid_h = 0.913 - grid_top
-    tile_h = grid_h / 2
-    tile_w = (0.988 - 0.012) / 3
+    tile_h = grid_h / 3
+    tile_w = (0.988 - 0.012) / 2
     tiles = [
         ("HEART RATE", _fmt(values, "heart_rate"), "BPM", C_HR),
         ("SPO2", _fmt(values, "spo2"), "%", C_SPO2),
@@ -208,17 +238,22 @@ def _render_ocr(d: ImageDraw.ImageDraw, values: dict, X, Y, sy,
     label_f = _font("sans_bold", int(17 * sy))
     value_f = _font("mono_bold", int(96 * sy))
     unit_f = _font("sans_bold", int(15 * sy))
+    # Value-band centres (offsets from grid_top) measured on the
+    # real app's warped frames.
+    centers = [0.141, 0.383, 0.626]
     for i, (label, value, unit, color) in enumerate(tiles):
-        col, row = i % 3, i // 3
+        col, row = i % 2, i // 2
         x0 = 0.012 + col * tile_w
         y0 = grid_top + row * tile_h
         d.rectangle([X(x0), Y(y0), X(x0 + tile_w), Y(y0 + tile_h)],
                     outline=(38, 38, 38), width=2)
-        d.text((X(x0 + 0.016), Y(y0 + 0.02)), label, font=label_f,
+        value_x = x0 + 0.070 if col == 0 else x0 + 0.021
+        cy = Y(grid_top + centers[row])
+        d.text((X(value_x - 0.018), Y(y0 + 0.02)), label, font=label_f,
                fill=color)
-        d.text((X(x0 + 0.016), Y(y0 + tile_h * 0.52)), value,
+        d.text((X(value_x), cy), value,
                font=value_f, fill=color, anchor="lm")
-        d.text((X(x0 + 0.016), Y(y0 + tile_h - 0.045)), unit,
+        d.text((X(value_x - 0.018), cy + 72 * sy), unit,
                font=unit_f, fill=color)
 
 

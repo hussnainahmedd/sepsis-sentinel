@@ -180,6 +180,14 @@ def main() -> int:
                   + " ".join(parts))
             for reason in reasons:
                 emit(f"  ! {reason}")
+            if not res.screen_detected:
+                emit("  ! SCREEN_NOT_FOUND — monitor quad not detected; "
+                     "any readings come from the raw unrectified frame "
+                     "and are unreliable — check camera aim/framing")
+            if res.orientation_corrected:
+                emit(f"  orientation corrected "
+                     f"{res.orientation_corrected}deg "
+                     "(upside-down frame normalized)")
             if res.layout is None:
                 emit("  layout uncertain — sending nothing; check "
                       "camera aim/lighting or pass --layout")
@@ -190,6 +198,8 @@ def main() -> int:
                     "camera_source": source.name,
                     "layout": res.layout,
                     "screen_detected": res.screen_detected,
+                    "orientation_corrected": res.orientation_corrected,
+                    "flags": res.flags,
                     "freshness": fresh,
                     "captured_at": now.isoformat(),
                     "confirmed": {
