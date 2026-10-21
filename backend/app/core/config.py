@@ -155,6 +155,32 @@ class Settings:
         default_factory=lambda: int(
             os.getenv("MONITORING_MAX_OBSERVATIONS", "0") or 0)
     )
+    # Bounded storage retention (Task 2) — DISTINCT from the cap
+    # above: the cap bounds GENERATION per database; retention
+    # bounds what stays STORED. Observations are trimmed in
+    # COMPLETE PASSES (all vitals of a pass share one timestamp):
+    # only the newest MONITORING_RETENTION_PASSES passes are kept,
+    # because a partial pass would leave some patients with stale
+    # or missing vitals and misrepresent their state. 0 = off.
+    monitoring_retention_passes: int = field(
+        default_factory=lambda: int(
+            os.getenv("MONITORING_RETENTION_PASSES", "0") or 0)
+    )
+    # Companion bounds so no table grows without a limit. The
+    # newest prediction per (patient, model version) is ALWAYS
+    # kept regardless of these numbers.
+    monitoring_retention_predictions: int = field(
+        default_factory=lambda: int(
+            os.getenv("MONITORING_RETENTION_PREDICTIONS", "2000") or 0)
+    )
+    monitoring_retention_alerts: int = field(
+        default_factory=lambda: int(
+            os.getenv("MONITORING_RETENTION_ALERTS", "1000") or 0)
+    )
+    monitoring_retention_audit_logs: int = field(
+        default_factory=lambda: int(
+            os.getenv("MONITORING_RETENTION_AUDIT_LOGS", "5000") or 0)
+    )
 
     def __post_init__(self):
         if self.risk_model_mode not in ("demo", "parallel", "v1"):

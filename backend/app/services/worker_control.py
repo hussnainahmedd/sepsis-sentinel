@@ -60,6 +60,12 @@ async def stop_now() -> bool:
         await task
     except (asyncio.CancelledError, Exception):
         pass
+    # Wait (off-loop, bounded) for a pass thread that was in
+    # flight at cancel time to actually finish committing, so
+    # "stopped" means no further writes can land after return.
+    drained = await asyncio.to_thread(_pass_drain.wait, 120.0)
+    if not drained:
+        log.error("stop: pass drain timed out after 120s")
     return True
 
 
@@ -93,3 +99,29 @@ async def _swallow(coro: Awaitable[None]) -> None:
         await coro
     except Exception:
         log.exception("broadcast failed")
+
+
+# ── In-flight pass drain (Task 2 root fix) ─────────────────────
+# Passes run in worker THREADS (asyncio.to_thread). Cancelling the
+# loop task cannot kill a thread mid-pass: without a drain, a pass
+# that was in flight when Stop was pressed would commit its
+# observations AFTER the stop (and after any stop-time retention
+# trim), silently violating "Stop halts generation". The engine
+# loop brackets every pass with these notes (thread-side); the
+# stop path waits for the drain before returning.
+import threading as _threading
+
+_pass_drain = _threading.Event()
+_pass_drain.set()  # no pass in flight at boot
+
+
+def note_pass_started() -> None:
+    _pass_drain.clear()
+
+
+def note_pass_finished() -> None:
+    _pass_drain.set()
+
+
+def pass_in_flight() -> bool:
+    return not _pass_drain.is_set()

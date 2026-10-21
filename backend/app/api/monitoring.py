@@ -12,6 +12,7 @@ for a simulated hospital — not a clinical safety mechanism.
 """
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, Request
@@ -51,6 +52,9 @@ def _payload(session: Session) -> dict:
         "observations_saved": session.query(Observation).count(),
         "retention_max_observations":
             settings.monitoring_max_observations,
+        # Storage retention policy (Task 2): newest N complete
+        # passes kept; null = retention off. Distinct from the cap.
+        "retention_passes": settings.monitoring_retention_passes or None,
         "prototype": "Research Prototype — Not for Clinical Use",
     }
 
@@ -89,6 +93,10 @@ async def start_monitoring(request: Request, payload: ActorIn,
                 detail="Engine state unavailable: patient state "
                        "could not be rehydrated from the database. "
                        "Monitoring was not started.")
+    # Housekeeping retention before generation resumes (Task 2):
+    # trims whatever a previous session left beyond the policy.
+    from app.services import retention
+    await asyncio.to_thread(retention.run_retention_guarded)
     monitoring.start(session, payload.actor,
                      speed=hospital.minutes_per_tick * 60,
                      mode=hospital.mode)
@@ -122,4 +130,9 @@ async def stop_monitoring(request: Request, payload: ActorIn,
     monitoring.stop(session, payload.actor)
     hospital.status = "STANDBY"
     await worker_control.stop_now()
+    # Bounded storage retention (Task 2): the worker is stopped,
+    # so no write transaction is active; trim in a worker thread
+    # (guarded — a retention failure never fails the Stop).
+    from app.services import retention
+    await asyncio.to_thread(retention.run_retention_guarded)
     return await _broadcast_state(session)

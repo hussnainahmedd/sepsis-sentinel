@@ -8,9 +8,12 @@
  * start generation by itself, and every browser tab acts on the
  * same single server-side session + worker.
  */
-import { useEffect, useState } from "react";
-import { Activity, Pause, Play } from "lucide-react";
-import { api, demoErrorMessage } from "../services/api";
+import { useEffect, useRef, useState } from "react";
+import { Activity, KeyRound, Pause, Play } from "lucide-react";
+import {
+  api, demoErrorMessage, DemoAccessDeniedError, DemoTokenRequiredError,
+} from "../services/api";
+import { setDemoToken } from "../services/demoToken";
 import { useClinicalStore } from "../stores/clinicalStore";
 import type { MonitoringState } from "../types/contracts";
 import { Button } from "./ui";
@@ -18,34 +21,135 @@ import { fmtClock } from "../utils/format";
 import { cn } from "../utils/cn";
 
 /** Shared start/stop action state (busy, two-step stop confirm,
- *  notice line). */
+ *  notice line, Demo Access token recovery).
+ *
+ *  Token recovery (2026-10-21 production failure): Stop Monitoring
+ *  failed with "Demo access token required" whenever the operator's
+ *  current tab had no token in sessionStorage — the token is
+ *  per-tab by design, and the only entry UI lived on the System
+ *  page, so the Command Center action was a dead end. Now a missing
+ *  or rejected token surfaces an inline prompt (DemoTokenPrompt)
+ *  that saves through the SAME sessionStorage mechanism and retries
+ *  the pending action. The token is never hardcoded, persisted
+ *  beyond the session, or rendered back. */
 export function useMonitoringActions() {
   const setMonitoring = useClinicalStore((s) => s.setMonitoring);
   const [busy, setBusy] = useState(false);
   const [confirmingStop, setConfirmingStop] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [tokenIssue, setTokenIssue] =
+    useState<"required" | "denied" | null>(null);
+  const pendingRef = useRef<"start" | "stop" | null>(null);
 
   const act = async (
     fn: () => Promise<MonitoringState>, ok: string,
+    action: "start" | "stop",
   ) => {
+    if (busy) return; // hard guard: no duplicate in-flight requests
     setBusy(true);
     setNotice(null);
     try {
       const m = await fn();
       setMonitoring(m);
       setConfirmingStop(false);
+      setTokenIssue(null);
+      pendingRef.current = null;
       setNotice(ok);
     } catch (e) {
-      setNotice(`Failed: ${demoErrorMessage(e)}`);
+      if (e instanceof DemoTokenRequiredError) {
+        pendingRef.current = action;
+        setTokenIssue("required");
+        setNotice(
+          "Demo access token required — enter it below to continue.");
+      } else if (e instanceof DemoAccessDeniedError) {
+        pendingRef.current = action;
+        setTokenIssue("denied");
+        setNotice(
+          "The saved demo token was rejected — re-enter it below " +
+          "to retry.");
+      } else {
+        setNotice(`Failed: ${demoErrorMessage(e)}`);
+      }
     } finally {
       setBusy(false);
     }
   };
   const start = () => act(() => api.monitoringStart(),
-                          "Monitoring started.");
+                          "Monitoring started.", "start");
   const stop = () => act(() => api.monitoringStop(),
-                         "Monitoring stopped — standby.");
-  return { busy, confirmingStop, setConfirmingStop, notice, start, stop };
+                         "Monitoring stopped — standby.", "stop");
+  /** Save the token via the existing sessionStorage mechanism and
+   *  retry whichever action asked for it. */
+  const submitToken = (token: string) => {
+    if (!setDemoToken(token)) {
+      setNotice("Enter the demo token to continue.");
+      return;
+    }
+    const action = pendingRef.current;
+    if (action === "stop") void stop();
+    else if (action === "start") void start();
+  };
+  const dismissToken = () => {
+    setTokenIssue(null);
+    pendingRef.current = null;
+  };
+  return {
+    busy, confirmingStop, setConfirmingStop, notice, start, stop,
+    tokenIssue, submitToken, dismissToken,
+  };
+}
+
+/** Inline Demo Access token entry shown where a Start/Stop action
+ *  needs it. Password field; the value is handed to the existing
+ *  sessionStorage saver and never rendered back or stored elsewhere. */
+export function DemoTokenPrompt({
+  issue, busy, onSubmit, onDismiss,
+}: {
+  issue: "required" | "denied";
+  busy: boolean;
+  onSubmit: (token: string) => void;
+  onDismiss: () => void;
+}) {
+  const [value, setValue] = useState("");
+  return (
+    <form
+      className="flex w-full flex-wrap items-center gap-2 rounded-lg border border-sky-400/40 bg-sky-400/10 px-3 py-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSubmit(value);
+      }}
+    >
+      <p className="flex w-full items-center gap-1.5 text-[12px] text-sky-200">
+        <KeyRound size={13} />
+        {issue === "denied"
+          ? "The demo token was rejected by the backend. Re-enter the " +
+            "current DEMO_TOKEN to retry."
+          : "This control needs the Demo Access token — the DEMO_TOKEN " +
+            "configured on the backend service."}
+        <span className="text-sky-300/80">
+          Stored only for this browser tab session, never displayed
+          again.
+        </span>
+      </p>
+      <input
+        type="password"
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        placeholder="Demo access token"
+        autoComplete="off"
+        aria-label="Demo access token"
+        className="min-w-52 flex-1 rounded-md border border-fog-700 bg-ink-900 px-2.5 py-1.5 text-[13px] text-fog-100"
+      />
+      <Button type="submit" variant="primary"
+              disabled={busy || !value.trim()}>
+        Save token &amp; retry
+      </Button>
+      <Button type="button" variant="secondary" disabled={busy}
+              onClick={onDismiss}>
+        Cancel
+      </Button>
+    </form>
+  );
 }
 
 /** Elapsed session time (HH:MM:SS), ticking while ACTIVE. The
@@ -101,8 +205,9 @@ export function MonitoringControlCard({
 } = {}) {
   const storeMonitoring = useClinicalStore((s) => s.monitoring);
   const monitoring = state !== undefined ? state : storeMonitoring;
-  const { busy, confirmingStop, setConfirmingStop, notice, start, stop } =
-    useMonitoringActions();
+  const {
+    busy, notice, start, stop, tokenIssue, submitToken, dismissToken,
+  } = useMonitoringActions();
   const elapsed = useElapsed(monitoring ?? null);
   const status = displayStatus(monitoring);
   const running = status === "ACTIVE";
@@ -176,6 +281,17 @@ export function MonitoringControlCard({
             ) : null}
           </span>
         )}
+        {monitoring?.retention_passes ? (
+          <span>
+            Retention:{" "}
+            <strong className="text-fog-200">
+              newest {monitoring.retention_passes} passes kept
+            </strong>{" "}
+            <span className="text-fog-500">
+              (complete passes only — storage stays bounded)
+            </span>
+          </span>
+        ) : null}
         {status === "ERROR" && (
           <span className="text-red-300">
             Monitoring status unavailable — check the backend
@@ -195,37 +311,25 @@ export function MonitoringControlCard({
             <Play size={14} /> Start Monitoring
           </Button>
         )}
-        {running && !confirmingStop && (
+        {running && (
           <Button
             variant="secondary"
             disabled={busy}
-            onClick={() => setConfirmingStop(true)}
+            onClick={stop}
           >
             <Pause size={14} /> Stop Monitoring
           </Button>
-        )}
-        {running && confirmingStop && (
-          <>
-            <span className="text-[12px] text-amber-300">
-              Stop all monitoring and data generation?
-            </span>
-            <Button variant="primary" disabled={busy} onClick={stop}>
-              Confirm Stop
-            </Button>
-            <Button
-              variant="secondary"
-              disabled={busy}
-              onClick={() => setConfirmingStop(false)}
-            >
-              Cancel
-            </Button>
-          </>
         )}
       </div>
       {notice && (
         <p className="w-full text-xs text-fog-500" aria-live="polite">
           {notice}
         </p>
+      )}
+      {tokenIssue && (
+        <DemoTokenPrompt issue={tokenIssue} busy={busy}
+                         onSubmit={submitToken}
+                         onDismiss={dismissToken} />
       )}
     </section>
   );
@@ -240,7 +344,8 @@ export function MonitoringStandbyBanner({
 } = {}) {
   const storeMonitoring = useClinicalStore((s) => s.monitoring);
   const monitoring = state !== undefined ? state : storeMonitoring;
-  const { busy, notice, start } = useMonitoringActions();
+  const { busy, notice, start, tokenIssue, submitToken, dismissToken } =
+    useMonitoringActions();
   if (!monitoring || monitoring.state !== "STANDBY") return null;
   return (
     <div
@@ -259,6 +364,11 @@ export function MonitoringStandbyBanner({
         <span className="text-xs text-fog-400" aria-live="polite">
           {notice}
         </span>
+      )}
+      {tokenIssue && (
+        <DemoTokenPrompt issue={tokenIssue} busy={busy}
+                         onSubmit={submitToken}
+                         onDismiss={dismissToken} />
       )}
     </div>
   );

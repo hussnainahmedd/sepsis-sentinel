@@ -84,11 +84,27 @@ with TestClient(app) as c:
         out['after_wait_state'] = st['state']
         out['after_wait_obs_saved'] = st.get('observations_saved')
         out['patients'] = len(c.get('/api/v1/patients').json())
+    if mode == 'retention-cycle':
+        hdr = {'X-Demo-Token': 'pg-test-token'}
+        r = c.post('/api/v1/monitoring/start',
+                   json={'actor': 'pg-test'}, headers=hdr)
+        out['start_state'] = r.json()['state']
+        time.sleep(9.0)  # several passes at tick=1 on local PG
+        st = c.get('/api/v1/monitoring/status').json()
+        out['running_obs_saved'] = st.get('observations_saved')
+        out['retention_passes'] = st.get('retention_passes')
+        c.post('/api/v1/monitoring/stop',
+               json={'actor': 'pg-test'}, headers=hdr)
+        out['stopped_state'] = c.get(
+            '/api/v1/monitoring/status').json()['state']
+        out['after_stop_obs_saved'] = c.get(
+            '/api/v1/monitoring/status').json()['observations_saved']
 print('RESULT ' + json.dumps(out))
 """
 
 
-def _boot(mode: str, schema: str | None) -> dict:
+def _boot(mode: str, schema: str | None,
+          extra_env: dict | None = None) -> dict:
     env = dict(os.environ)
     env["DATABASE_URL"] = PG_URL
     env["DEMO_TOKEN"] = "pg-test-token"
@@ -100,6 +116,8 @@ def _boot(mode: str, schema: str | None) -> dict:
     env.pop("MONITORING_BOOT_STATE", None)
     if schema:
         env["DB_SCHEMA"] = schema
+    if extra_env:
+        env.update(extra_env)
     proc = subprocess.run(
         [sys.executable, "-c", _BOOT, mode], env=env,
         cwd=str(BACKEND_DIR), capture_output=True, text=True,
@@ -179,3 +197,28 @@ def test_real_postgres_schema_isolation_end_to_end():
          " public.risk_predictions, public.v1_hourly_predictions,"
          " public.alerts, public.simulation_sessions,"
          " public.audit_logs CASCADE")
+
+
+def test_real_postgres_retention_trims_staging_to_one_pass():
+    """Task 2 on real PostgreSQL: with MONITORING_RETENTION_PASSES=1,
+    a Start -> several passes -> Stop cycle leaves AT MOST one
+    complete pass of simulator observations in `staging` (Stop runs
+    the retention trim), predictions stay present, and `public`
+    never gains a single table or row."""
+    _sql("DROP SCHEMA IF EXISTS staging CASCADE")
+    out = _boot("retention-cycle", "staging",
+                extra_env={"MONITORING_RETENTION_PASSES": "1"})
+    assert out["start_state"] == "RUNNING"
+    assert out["retention_passes"] == 1
+    assert out["running_obs_saved"] > 168, out  # several passes ran
+    assert out["stopped_state"] == "STANDBY"
+    kept = _count("staging", "observations")
+    assert 0 < kept <= 168, kept  # at most one complete pass (24 x 7)
+    stamps = _sql(
+        "SELECT COUNT(DISTINCT timestamp) FROM staging.observations "
+        "WHERE source != 'CAMERA_OCR'")[0][0]
+    assert stamps == 1  # exactly one complete pass survives
+    assert _count("staging", "risk_predictions") > 0
+    assert _count("staging", "patients") == 24
+    assert _tables("public") == set()
+    _sql("DROP SCHEMA IF EXISTS staging CASCADE")

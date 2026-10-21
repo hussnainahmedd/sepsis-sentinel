@@ -68,6 +68,8 @@ async def _engine_loop() -> None:
         """Synchronous DB work — always called via asyncio.to_thread so
         a slow pass can never block the event loop (and with it every
         API response and Render's health check)."""
+        from app.services import worker_control
+        worker_control.note_pass_started()
         session = SessionLocal()
         try:
             return clinical_loop.run_pass(
@@ -77,6 +79,7 @@ async def _engine_loop() -> None:
             raise
         finally:
             session.close()
+            worker_control.note_pass_finished()
 
     def _retention_auto_stop() -> dict | None:
         """Retention safeguard, run in a thread: when the stored
@@ -119,10 +122,19 @@ async def _engine_loop() -> None:
                     perf_diagnostics.note_ws_publish_ms(
                         (time.perf_counter() - _t_ws) * 1000.0
                     )
+                passes += 1
+                # Bounded storage retention (Task 2): every 30
+                # passes, trim to the configured policy in a worker
+                # thread. Guarded — failures are logged, never
+                # fatal to the loop. Runs BETWEEN passes, never
+                # inside a pass's write transaction.
+                if passes % 30 == 0:
+                    from app.services import retention
+                    await asyncio.to_thread(
+                        retention.run_retention_guarded)
                 # Retention safeguard: checked every pass for small
                 # caps (tests, small demos), every 30 passes for
                 # production-scale caps (one COUNT per interval).
-                passes += 1
                 cap = settings.monitoring_max_observations
                 if cap > 0 and passes % (1 if cap < 100_000 else 30) == 0:
                     payload = await asyncio.to_thread(

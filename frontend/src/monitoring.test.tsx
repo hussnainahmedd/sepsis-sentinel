@@ -134,3 +134,63 @@ describe("CameraPanel in standby", () => {
     expect(html).toContain("NOT a normal reading");
   });
 });
+
+describe("DemoTokenPrompt (Stop-auth recovery)", () => {
+  it("required: explains the token, offers save & retry", async () => {
+    const { DemoTokenPrompt } = await import(
+      "./components/MonitoringControls");
+    const html = renderToStaticMarkup(
+      <DemoTokenPrompt issue="required" busy={false}
+                       onSubmit={() => {}} onDismiss={() => {}} />,
+    );
+    expect(html).toContain("Demo Access token");
+    expect(html).toContain("Save token &amp; retry");
+    expect(html).toContain('type="password"');
+    expect(html).toContain("browser tab session");
+  });
+
+  it("denied: says the token was rejected and offers re-entry", async () => {
+    const { DemoTokenPrompt } = await import(
+      "./components/MonitoringControls");
+    const html = renderToStaticMarkup(
+      <DemoTokenPrompt issue="denied" busy={false}
+                       onSubmit={() => {}} onDismiss={() => {}} />,
+    );
+    expect(html).toContain("rejected by the backend");
+    expect(html).toContain("Save token &amp; retry");
+  });
+});
+
+describe("one-click stop (owner directive 2026-10-21)", () => {
+  it("RUNNING card shows a direct Stop button and NO confirm step", () => {
+    const html = renderToStaticMarkup(
+      <MonitoringControlCard state={RUNNING} />);
+    expect(html).toContain("Stop Monitoring");
+    expect(html).not.toContain("Confirm Stop");
+    expect(html).not.toContain("Stop all monitoring");
+  });
+
+  it("RUNNING system panel likewise has no confirm step", async () => {
+    const { MonitoringPanel } = await import("./pages/SystemPage");
+    const html = renderToStaticMarkup(
+      <MonitoringPanel state={RUNNING} />);
+    expect(html).toContain("Stop Monitoring");
+    expect(html).not.toContain("Confirm Stop");
+  });
+});
+
+describe("retention policy display (Task 2)", () => {
+  it("card shows the retention policy when configured", () => {
+    const html = renderToStaticMarkup(
+      <MonitoringControlCard
+        state={{ ...RUNNING, retention_passes: 15 }} />);
+    expect(html).toContain("Retention:");
+    expect(html).toContain("newest 15 passes kept");
+  });
+
+  it("card omits the retention line when retention is off", () => {
+    const html = renderToStaticMarkup(
+      <MonitoringControlCard state={RUNNING} />);
+    expect(html).not.toContain("passes kept");
+  });
+});

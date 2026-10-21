@@ -293,5 +293,8 @@ export interface MonitoringState {
   observations_saved?: number;
   /** MONITORING_MAX_OBSERVATIONS on the server; 0/absent = no cap. */
   retention_max_observations?: number;
+  /** Storage retention: newest N complete passes kept (Task 2).
+   *  Null/absent = retention off. Distinct from the cap above. */
+  retention_passes?: number | null;
   prototype: string;
 }

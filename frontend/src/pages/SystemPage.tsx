@@ -9,7 +9,10 @@ import { selectShowcasePatient } from "../utils/demoPatient";
 import { useResetFlow } from "../hooks/useResetFlow";
 import type { MonitoringState, SystemStatus } from "../types/contracts";
 import { Button, EmptyState, Skeleton } from "../components/ui";
-import { useMonitoringActions } from "../components/MonitoringControls";
+import { AlarmAudioControls } from "../components/AlarmAudioControls";
+import {
+  DemoTokenPrompt, useMonitoringActions,
+} from "../components/MonitoringControls";
 import { fmtClock } from "../utils/format";
 
 /** Demo Access: password-style token entry for protected demo controls.
@@ -141,8 +144,9 @@ export function MonitoringPanel({
   const storeMonitoring = useClinicalStore((s) => s.monitoring);
   const monitoring = state !== undefined ? state : storeMonitoring;
   const setMonitoring = useClinicalStore((s) => s.setMonitoring);
-  const { busy, confirmingStop, setConfirmingStop, notice, start, stop } =
-    useMonitoringActions();
+  const {
+    busy, notice, start, stop, tokenIssue, submitToken, dismissToken,
+  } = useMonitoringActions();
 
   useEffect(() => {
     let cancelled = false;
@@ -235,41 +239,27 @@ export function MonitoringPanel({
             <Play size={14} /> Start Monitoring
           </Button>
         )}
-        {running && !confirmingStop && (
+        {running && (
           <Button
             variant="secondary"
             disabled={busy}
-            onClick={() => setConfirmingStop(true)}
+            onClick={stop}
           >
             <Pause size={14} /> Stop Monitoring
           </Button>
-        )}
-        {running && confirmingStop && (
-          <>
-            <span className="self-center text-[13px] text-amber-300">
-              Stop all monitoring and data generation?
-            </span>
-            <Button
-              variant="primary"
-              disabled={busy}
-              onClick={stop}
-            >
-              Confirm Stop
-            </Button>
-            <Button
-              variant="secondary"
-              disabled={busy}
-              onClick={() => setConfirmingStop(false)}
-            >
-              Cancel
-            </Button>
-          </>
         )}
       </div>
       {notice && (
         <p className="mt-2 text-xs text-fog-500" aria-live="polite">
           {notice}
         </p>
+      )}
+      {tokenIssue && (
+        <div className="mt-2">
+          <DemoTokenPrompt issue={tokenIssue} busy={busy}
+                           onSubmit={submitToken}
+                           onDismiss={dismissToken} />
+        </div>
       )}
     </section>
   );
@@ -319,6 +309,9 @@ export default function SystemPage() {
       </div>
 
       <MonitoringPanel />
+
+      {/* Task 6: alarm audio settings (status, enable, test, mute) */}
+      <AlarmAudioControls />
 
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <section className="panel overflow-hidden">

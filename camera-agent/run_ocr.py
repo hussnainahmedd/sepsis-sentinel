@@ -77,12 +77,31 @@ def main() -> int:
                              "enables the sepsis screening rule")
     parser.add_argument("--send-interval", type=float, default=5.0,
                         help="minimum seconds between sends (default 5)")
+    parser.add_argument("--log-file",
+                        help="also append the run log (camera status, "
+                             "frames, OCR results, validation failures, "
+                             "backend responses) to this file — attach "
+                             "it when reporting problems")
     parser.add_argument("--duration", type=float, default=0.0,
                         help="stop after N seconds (default: run until "
                              "Ctrl+C)")
     parser.add_argument("--once", action="store_true",
                         help="process a single frame and exit")
     args = parser.parse_args()
+
+    # Run log: every status line goes to the console AND, when
+    # --log-file is given, to a persistent file (camera connection,
+    # frame acquisition, OCR detections, extracted readings,
+    # validation failures, backend ingestion responses, network
+    # failures) for troubleshooting.
+    _log_fh = (open(args.log_file, "a", encoding="utf-8")
+               if args.log_file else None)
+
+    def emit(msg: str = "") -> None:
+        print(msg, flush=True)
+        if _log_fh:
+            _log_fh.write(msg + "\n")
+            _log_fh.flush()
 
     load_dotenv(Path(__file__).resolve().parent / ".env")
     for key, val in (("CAMERA_SOURCE", args.source),
@@ -119,7 +138,7 @@ def main() -> int:
     source = build_source()
     confirmer = TemporalConfirmer()
     freshness = FreshnessTracker()
-    print(f"Camera: {source.name}  layout={args.layout}  "
+    emit(f"Camera: {source.name}  layout={args.layout}  "
           f"send={'on -> ' + backend if ingest else 'off (print only)'}")
     started = time.monotonic()
     last_send = 0.0
@@ -132,7 +151,7 @@ def main() -> int:
             try:
                 frame = source.read()
             except CameraError as exc:
-                print(f"[camera] {exc} — retrying in 2s "
+                emit(f"[camera] {exc} — retrying in 2s "
                       "(monitoring unavailable, NOT treated as normal)")
                 if args.once:
                     return 1
@@ -156,13 +175,13 @@ def main() -> int:
                     parts.append(f"{f}={c.value:g}({conf})")
                 else:
                     parts.append(f"{f}=--[{field_status(res, f)}]")
-            print(f"[{now.strftime('%H:%M:%S')}] "
+            emit(f"[{now.strftime('%H:%M:%S')}] "
                   f"layout={res.layout or 'UNCERTAIN'} fresh={fresh} "
                   + " ".join(parts))
             for reason in reasons:
-                print(f"  ! {reason}")
+                emit(f"  ! {reason}")
             if res.layout is None:
-                print("  layout uncertain — sending nothing; check "
+                emit("  layout uncertain — sending nothing; check "
                       "camera aim/lighting or pass --layout")
             elif ingest and confirmed and \
                     time.monotonic() - last_send >= args.send_interval:
@@ -187,20 +206,22 @@ def main() -> int:
                 try:
                     summary = ingest.send(payload)
                     last_send = time.monotonic()
-                    print(f"  -> backend: stored={summary.get('stored')} "
+                    emit(f"  -> backend: stored={summary.get('stored')} "
                           f"news2={summary.get('news2')} "
                           f"alerts={summary.get('alerts_raised')}")
                 except IngestError as exc:
-                    print(f"  -> send failed: {exc}")
+                    emit(f"  -> send failed: {exc}")
             if args.once:
                 break
     except KeyboardInterrupt:
-        print("\nStopped by user.")
+        emit("\nStopped by user.")
     finally:
         source.close()
-    print(f"Cycles: {cycles}"
-          + (f" | sent={ingest.sent} failed={ingest.failed}"
-             if ingest else ""))
+    emit(f"Cycles: {cycles}"
+         + (f" | sent={ingest.sent} failed={ingest.failed}"
+            if ingest else ""))
+    if _log_fh:
+        _log_fh.close()
     return 0
 
 

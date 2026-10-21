@@ -25,6 +25,30 @@ All cameras implement the same `FrameSource` interface
 (`camera_agent/sources.py`), so OCR and later stages never depend on a
 specific camera.
 
+### ESP32-CAM test procedure (hardware test still pending)
+
+The adapter (`Esp32CamSource`) and configuration are ready; the
+physical board has NOT been tested yet — do not treat this section
+as a passed test.
+
+1. Flash the Arduino **CameraWebServer** example to the ESP32-CAM
+   (via the MB USB programmer board), set your Wi-Fi credentials,
+   and note the IP address from the serial monitor. The stream is
+   served on port **81**, path **/stream**.
+2. In `.env` set:
+   ```
+   CAMERA_SOURCE=esp32
+   CAMERA_HOST=<esp32-ip>
+   ```
+   (or pass `--source esp32 --host <esp32-ip>` on the command line).
+3. Verify the feed only (no OCR, nothing is sent anywhere):
+   ```
+   python check_camera.py --source esp32 --duration 60
+   ```
+   Success = frames counted at a steady FPS with 0 failed reads.
+4. Then run OCR print-only: `python run_ocr.py --source esp32`
+   and confirm readings appear before ever using `--send`.
+
 ## Windows Installation
 
 1. Install **Python 3.12** from python.org (tick "Add python.exe to PATH").
@@ -76,6 +100,10 @@ network needed.
 
 ## Troubleshooting
 
+- **When reporting any problem**, run with a log file and attach it:
+  `python run_ocr.py --log-file run_ocr.log` — the file records the
+  camera connection, every frame cycle, OCR results, validation
+  failures, and backend responses/failures with timestamps.
 - **Could not open stream** — phone and laptop on different Wi-Fi;
   IP Webcam server not started; wrong IP (it changes per network);
   Windows Firewall blocking Python (allow it on Private networks).

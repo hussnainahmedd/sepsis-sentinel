@@ -9,7 +9,7 @@ import { Sidebar, MobileNav } from "./layout/Sidebar";
 import { Topbar } from "./layout/Topbar";
 import { CriticalAlertModal } from "./components/CriticalAlertModal";
 import {
-  CameraAlertModal, useCameraAlarmSync,
+  CameraAlertModal, useCameraAlarmSync, useClinicalAlarmSync,
 } from "./components/CameraAlerts";
 import { Skeleton } from "./components/ui";
 import CommandCenter from "./pages/CommandCenter";
@@ -202,6 +202,7 @@ export default function App() {
 function AppShell() {
   useBootstrap();
   useCameraAlarmSync();
+  useClinicalAlarmSync();
   const loaded = useClinicalStore((s) => s.loaded);
   const loadError = useClinicalStore((s) => s.loadError);
   const location = useLocation();

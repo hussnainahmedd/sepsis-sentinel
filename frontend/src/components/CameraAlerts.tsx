@@ -44,28 +44,58 @@ export function useCameraAlarmSync(): void {
   }, [cameraAlerts]);
 }
 
+/** Same reconciliation for the simulator's clinical alerts
+ *  (Task 6): WebSocket events and API polling both land in the
+ *  store's alerts list, so this single subscription covers both
+ *  channels with no duplicate sounding. */
+export function useClinicalAlarmSync(): void {
+  const alerts = useClinicalStore((s) => s.alerts);
+  useEffect(() => {
+    alarmAudio.syncClinical(alerts);
+  }, [alerts]);
+}
+
 /** Enable/disable sound. Browsers require a user gesture, so arming
- *  is always an explicit click; the state is visible at all times. */
+ *  is always an explicit click; the state is visible at all times.
+ *  Status-aware (Task 6): muted / browser-blocked / enabled /
+ *  playback error all read differently, never a silent dead toggle. */
 export function AlarmSoundToggle() {
-  const armed = useSyncExternalStore(
+  const status = useSyncExternalStore(
     (fn) => alarmAudio.subscribe(fn),
-    () => alarmAudio.armed,
+    () => alarmAudio.status(),
+    () => "blocked" as const, // SSR snapshot: not yet unlocked
   );
+  const armed = status === "enabled";
   return (
     <button
       type="button"
-      onClick={() => (armed ? alarmAudio.disarm() : alarmAudio.arm())}
+      onClick={() => (status === "enabled"
+        ? alarmAudio.disarm()
+        : alarmAudio.arm())}
       className={cn(
         "rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors",
         armed
           ? "border-emerald-400/40 bg-emerald-400/10 text-emerald-300"
-          : "border-ink-600 bg-ink-800 text-fog-300 hover:text-fog-100",
+          : status === "error"
+            ? "border-red-400/40 bg-red-400/10 text-red-300"
+            : status === "blocked"
+              ? "border-amber-400/40 bg-amber-400/10 text-amber-300"
+              : "border-ink-600 bg-ink-800 text-fog-300 hover:text-fog-100",
       )}
-      title={armed
-        ? "Alarm sound is ON (camera alerts). Click to mute all."
-        : "Enable audible alarms for camera alerts"}
+      title={
+        status === "enabled"
+          ? "Alarm sound is ON for qualifying new alerts. Click to mute."
+          : status === "muted"
+            ? "Alarm sound is muted. Click to enable."
+            : status === "error"
+              ? "Audio playback hit an error. Click to retry."
+              : "Sound is on but the browser has not unlocked audio " +
+                "yet. Click to enable alarm audio."}
     >
-      {armed ? "🔊 Sound ON" : "🔇 Enable Sound"}
+      {status === "enabled" ? "🔊 Sound ON"
+        : status === "muted" ? "🔇 Sound Muted"
+        : status === "error" ? "🔇 Audio Error"
+        : "🔇 Enable Sound"}
     </button>
   );
 }

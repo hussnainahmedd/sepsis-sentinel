@@ -6,6 +6,7 @@ import { api, demoErrorMessage } from "../services/api";
 import { PipelineStrip } from "../components/PipelineStrip";
 import { CameraAlertBanner } from "../components/CameraAlerts";
 import { MonitoringControlCard } from "../components/MonitoringControls";
+import { AlarmAudioControls } from "../components/AlarmAudioControls";
 import { selectShowcasePatient } from "../utils/demoPatient";
 import { GroupedPatientCards } from "../components/PatientCards";
 import { V1Badge } from "../components/V1Status";
@@ -92,6 +93,9 @@ export default function CommandCenter() {
       {/* Master monitoring control — Start/Stop for ALL data
           generation (persisted server-side; standby by default) */}
       <MonitoringControlCard />
+
+      {/* Task 6: alarm audio status + enable/test/mute */}
+      <AlarmAudioControls />
 
       {/* Stage 3: active camera-channel alerts (CAMERA_OCR) */}
       <CameraAlertBanner alerts={cameraAlerts} />
