@@ -34,18 +34,20 @@ function useBootstrap() {
   const connected = useClinicalStore((s) => s.connected);
   const bumpPoll = useClinicalStore((s) => s.bumpPoll);
   const refreshAll = useClinicalStore((s) => s.refreshAll);
+  const bootstrap = useClinicalStore((s) => s.bootstrap);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const [patients, alerts, sim] = await Promise.all([
-          api.patients(), api.alerts(), api.simStatus(),
-        ]);
+        // Store bootstrap loads patients/alerts/sim PLUS camera
+        // alerts and the monitoring state (fail-soft). Loading
+        // monitoring HERE is what puts the Monitoring Control card
+        // into STANDBY/ACTIVE on first paint — previously it was
+        // only ever loaded by refreshAll (reset events / watchdog),
+        // so a fresh load in standby showed STATUS ERROR forever.
+        await bootstrap();
         if (cancelled) return;
-        setPatients(patients);
-        setAlerts(alerts);
-        setSim(sim);
         setLoaded();
       } catch (err) {
         if (cancelled) return;
@@ -75,7 +77,7 @@ function useBootstrap() {
       offStatus();
       clinicalSocket.disconnect();
     };
-  }, [applyEvent, setAlerts, setConnected, setLoaded, setPatients, setSim]);
+  }, [applyEvent, bootstrap, setAlerts, setConnected, setLoaded, setPatients, setSim]);
 
   // Live simulation clock: the backend broadcasts `simulation.status`
   // only on discrete transitions (start/pause/resume/reset), so a
@@ -144,10 +146,14 @@ function useBootstrap() {
       // Only check when tab is visible to avoid background-tab wakeups
       if (document.visibilityState !== "visible") return;
 
-      const lastDataAt = useClinicalStore.getState().lastDataAt;
-      const ageMs = Date.now() - lastDataAt;
+      const state = useClinicalStore.getState();
+      const ageMs = Date.now() - state.lastDataAt;
 
-      if (ageMs > STALE_THRESHOLD_MS) {
+      // Also self-heal a null monitoring state (e.g. the backend
+      // was cold-starting during the initial bootstrap fetch): one
+      // watchdog cycle must be enough to recover the real state
+      // instead of showing STATUS ERROR indefinitely.
+      if (ageMs > STALE_THRESHOLD_MS || state.monitoring === null) {
         // Stale data detected — refresh via bounded APIs (same as
         // refreshAll, which uses existing egress-optimized endpoints)
         try {

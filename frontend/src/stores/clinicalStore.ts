@@ -72,6 +72,15 @@ interface ClinicalState {
   /** Authoritative refetch of patients, alerts and sim status — used
    *  after a reset completes (and on the simulation.reset WS event). */
   refreshAll: () => Promise<void>;
+  /** Initial page-load fetch. Loads the core slices AND the
+   *  monitoring state + camera alerts (both fail-soft). Throws if a
+   *  core fetch fails so the caller can show its load-error state.
+   *  REGRESSION GUARD (2026-10-21 production bug): the bootstrap
+   *  previously fetched only patients/alerts/sim, leaving
+   *  `monitoring` null forever on a fresh load — the Command Center
+   *  card rendered STATUS ERROR despite a healthy backend, because
+   *  nothing in standby ever triggered refreshAll. */
+  bootstrap: () => Promise<void>;
 }
 
 export const useClinicalStore = create<ClinicalState>((set) => ({
@@ -240,6 +249,25 @@ export const useClinicalStore = create<ClinicalState>((set) => ({
   markAlertSeen: (id) =>
     set((s) => ({ seenAlertIds: new Set(s.seenAlertIds).add(id) })),
   bumpPoll: () => set((s) => ({ pollTick: s.pollTick + 1 })),
+
+  bootstrap: async () => {
+    const [patients, alerts, sim, cameraAlerts, monitoring] =
+      await Promise.all([
+        api.patients(),
+        api.alerts(),
+        api.simStatus(),
+        api.cameraAlerts().catch(() => [] as CameraAlert[]),
+        api.monitoringStatus().catch(() => null),
+      ]);
+    set({
+      patients: Object.fromEntries(patients.map((p) => [p.display_id, p])),
+      alerts,
+      sim,
+      cameraAlerts,
+      monitoring,
+      lastDataAt: Date.now(),
+    });
+  },
 
   refreshAll: async () => {
     const [patients, alerts, sim, cameraAlerts, monitoring] =
