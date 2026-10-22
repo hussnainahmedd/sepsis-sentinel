@@ -1,0 +1,17 @@
+# Local dev databases (never commit)
+*.db
+*.db-wal
+*.db-shm
+# Envs & deps
+.venv/
+venv/
+node_modules/
+__pycache__/
+*.pyc
+# Secrets
+.env
+.env.local
+# Frontend build output (Vite)
+frontend/dist/
+# Render build artifact: vendored Tesseract tree (created by backend/build.sh, never commit)
+backend/vendor/
