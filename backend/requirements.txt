@@ -28,3 +28,9 @@ scikit-learn==1.6.1
 numpy==2.1.3
 pandas==2.3.3
 joblib>=1.4.2
+
+# Phase 0 (Option B): browser-frame OCR feasibility. OpenCV powers
+# the ported camera OCR pipeline (app.ocr); python-multipart is
+# required by FastAPI to parse the multipart frame upload.
+opencv-python-headless>=4.10
+python-multipart>=0.0.9

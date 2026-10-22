@@ -181,6 +181,16 @@ class Settings:
         default_factory=lambda: int(
             os.getenv("MONITORING_RETENTION_AUDIT_LOGS", "5000") or 0)
     )
+    # Option B Phase 0: measurement-only browser camera-frame OCR
+    # endpoint (POST /api/v1/camera/frames). Default OFF — while
+    # disabled the route answers 404 and no OCR ever runs. Phase 0
+    # stores nothing and fires no alerts; the flag exists so the
+    # feasibility endpoint can be enabled per-environment for
+    # measurement windows only.
+    camera_frames_enabled: bool = field(
+        default_factory=lambda: os.getenv(
+            "CAMERA_FRAMES_ENABLED", "false").lower() == "true"
+    )
 
     def __post_init__(self):
         if self.risk_model_mode not in ("demo", "parallel", "v1"):

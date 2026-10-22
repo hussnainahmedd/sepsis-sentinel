@@ -22,6 +22,7 @@ from slowapi.middleware import SlowAPIMiddleware
 
 from app.api import alerts as alerts_api
 from app.api import camera as camera_api
+from app.api import camera_frames as camera_frames_api
 from app.api import dashboard as dashboard_api
 from app.api import monitoring as monitoring_api
 from app.api import patients as patients_api
@@ -281,6 +282,7 @@ async def _unhandled_exception_handler(request: Request, exc: Exception):
 app.include_router(patients_api.router)
 app.include_router(alerts_api.router)
 app.include_router(camera_api.router)
+app.include_router(camera_frames_api.router)
 app.include_router(monitoring_api.router)
 app.include_router(simulation_api.router)
 app.include_router(dashboard_api.router)
