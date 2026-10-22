@@ -106,6 +106,45 @@ def test_real_frame_normal_rotated_180(extractor):
     _assert_ground_truth(result, "NORMAL_MONITOR")
 
 
+CAMERA_DEBUG_TRUTH = {
+    "heart_rate": 112.0,
+    "spo2": 94.0,
+    "systolic_bp": 96.0,
+    "diastolic_bp": 62.0,
+    "mean_arterial_pressure": 73.0,
+    "respiratory_rate": 28.0,
+    "temperature": 39.0,
+}
+
+
+def test_real_frame_camera_debug_oblique(extractor):
+    """Oblique photo on the evaluation rig (2026-10-22): the display
+    fills only the right ~72% of the frame beside a bright wooden
+    desk, the page carries BOTH the critical-alert and stale-data
+    banners, a glare streak crosses the BP digits, and the page
+    rendered at a viewport whose tile rows sit higher than the fixed
+    ROI fractions assume. Regression for two geometry failures: the
+    desk was absorbed into the screen hull (warp = the raw frame,
+    every ROI on desk/bezel) and the bottom tile row fell below its
+    ROIs (temp/MAP sliced). Screen detection must strip the desk
+    slab at the bezel valley, and OCR-mode ROI rows must anchor to
+    the detected digit bands — all seven fields at ground truth."""
+    result = extractor.extract(_load("real_frame_camera_debug.jpg"))
+    assert result.layout == "OCR_MODE"
+    assert result.screen_detected is True
+    assert result.orientation_corrected == 0
+    values: dict[str, float] = {}
+    for reading in result.readings:
+        assert reading.status == "OK", (
+            f"{reading.group}: status {reading.status} "
+            f"(raw={reading.raw_text!r}, detail={reading.detail!r})")
+        values.update(reading.values)
+    assert set(values) == set(CAMERA_DEBUG_TRUTH)
+    for field, expected in CAMERA_DEBUG_TRUTH.items():
+        assert values[field] == pytest.approx(expected, abs=0.05), (
+            f"{field}: got {values[field]}, screen shows {expected}")
+
+
 def test_screen_not_found_is_flagged(extractor):
     """A frame with no monitor must surface SCREEN_NOT_FOUND instead
     of silently 'extracting' from the raw frame."""

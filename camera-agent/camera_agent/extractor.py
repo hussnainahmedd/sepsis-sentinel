@@ -27,9 +27,10 @@ import numpy as np
 
 from . import parsing, validation
 from .layout_detect import detect_layout
-from .layouts import GROUP_FIELDS, Calibration, RoiSpec
+from .layouts import (GROUP_FIELDS, OCR_DIGIT_BANDS, OCR_MODE,
+                      Calibration, RoiSpec)
 from .ocr_engine import TesseractEngine
-from .screen import prepare_screen
+from .screen import detect_digit_bands, prepare_screen
 
 CONFIDENCE_OK = 60.0
 
@@ -309,11 +310,62 @@ class VitalSignExtractor:
             orientation_corrected=rot_deg)
 
         specs = self.calibration.rois(layout)
+        if layout == OCR_MODE:
+            specs = self._anchor_ocr_rows(warped, specs)
         parts = [(spec, self._read_field(warped, spec)) for spec in specs]
         result.readings = self._merge_group_parts(parts)
 
         self._apply_consistency(result)
         return result
+
+    @staticmethod
+    def _anchor_ocr_rows(warped: np.ndarray,
+                         specs: list[RoiSpec]) -> list[RoiSpec]:
+        """Re-anchor OCR-mode ROI rows to the frame's digit bands.
+
+        The fixed ROI fractions assume the page rendered at the
+        geometry they were measured on; another viewport (windowed
+        vs fullscreen, a banner/header row present or absent) shifts
+        the tile rows — increasingly toward the bottom — and the
+        bottom row's ROIs end up slicing through the digits. The
+        digit bands detected in THIS frame say where the rows
+        actually are: each row's ROIs are mapped by the affine that
+        carries the canonical band onto the detected band. Guards
+        keep this conservative — a band far from its canonical row,
+        or a wild rescale, leaves that row's ROIs untouched, and no
+        bands at all leaves every ROI untouched. Validation is not
+        involved: anchoring only moves where the reader looks.
+        """
+        bands = detect_digit_bands(warped)
+        if not bands:
+            return specs
+        out: list[RoiSpec] = []
+        for spec in specs:
+            x0, y0, x1, y1 = spec.rect
+            cy = (y0 + y1) / 2.0
+            row = min(range(len(OCR_DIGIT_BANDS)),
+                      key=lambda i: abs(sum(OCR_DIGIT_BANDS[i]) / 2 - cy))
+            can_top, can_bot = OCR_DIGIT_BANDS[row]
+            if abs((can_top + can_bot) / 2 - cy) > 0.20:
+                out.append(spec)
+                continue
+            det_top, det_bot = bands[row]
+            if abs((det_top + det_bot) / 2
+                   - (can_top + can_bot) / 2) > 0.16:
+                out.append(spec)
+                continue
+            scale = (det_bot - det_top) / (can_bot - can_top)
+            if not 0.55 <= scale <= 1.6:
+                out.append(spec)
+                continue
+            ny0 = min(max(det_top + (y0 - can_top) * scale, 0.0), 1.0)
+            ny1 = min(max(det_top + (y1 - can_top) * scale, 0.0), 1.0)
+            if (ny0, ny1) == (y0, y1):
+                out.append(spec)
+            else:
+                out.append(RoiSpec(spec.group, (x0, ny0, x1, ny1),
+                                   spec.kind))
+        return out
 
     # Status severity for merging multi-part groups (blood pressure
     # is read as a systolic part + a diastolic part): the pair is

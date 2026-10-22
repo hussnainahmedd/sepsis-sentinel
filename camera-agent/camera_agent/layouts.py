@@ -108,6 +108,12 @@ _NORMAL = [
 # Real OCR grid: 2 columns x 3 rows; values left-aligned in tiles.
 # Digit bands (hull fractions): rows y 0.22-0.34 / 0.51-0.65 /
 # 0.83-0.94; left column x from 0.06, right column x from 0.54.
+# The extractor anchors each row's ROIs to the digit bands detected
+# in the actual frame (screen.detect_digit_bands) — page render
+# geometry shifts the rows between viewports, but the bands are
+# where the digits really are.
+OCR_DIGIT_BANDS: tuple[tuple[float, float], ...] = (
+    (0.22, 0.34), (0.51, 0.65), (0.83, 0.94))
 _OCR = [
     RoiSpec("heart_rate", (0.030, 0.190, 0.270, 0.365), "int"),
     RoiSpec("spo2", (0.490, 0.190, 0.720, 0.360), "int"),

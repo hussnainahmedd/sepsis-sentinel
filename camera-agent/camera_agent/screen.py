@@ -142,6 +142,87 @@ def _content_quad_peeled(mask: np.ndarray) -> np.ndarray | None:
     return _content_quad(strip)
 
 
+def _smooth(d: np.ndarray, win: int) -> np.ndarray:
+    """Moving average with windows clipped (not zero-padded) at edges."""
+    n = len(d)
+    if n == 0 or win <= 1:
+        return d.astype(np.float64)
+    cs = np.concatenate([[0.0], np.cumsum(d, dtype=np.float64)])
+    half = win // 2
+    idx = np.arange(n)
+    a = np.maximum(0, idx - half)
+    b = np.minimum(n, idx + half + 1)
+    return (cs[b] - cs[a]) / (b - a)
+
+
+# A foreign bright surface photographed beside the monitor — the
+# wooden desk in the evaluation rig — is uniformly bright, so its
+# columns carry a high, flat bright-pixel density (>=45% of the
+# column) from the frame edge inward. Between it and the screen sits
+# the bezel: a valley where density collapses (<=22%) before the
+# screen's own glyph columns resume (>=30%). The screen's hazy right
+# edge also forms a dense slab, but glyph columns bridge it to the
+# tiles (most columns in between stay >=30%), so the bridge test
+# below rejects it — only a slab separated from content by a clean
+# valley is stripped.
+_SLAB_DENSITY = 0.45
+_SLAB_MIN_FRAC = 0.03     # slab must hug the edge for >= 3% of width
+_SLAB_MAX_FRAC = 0.45     # ...but never cover more than 45% of it
+_VALLEY_DENSITY = 0.22
+_RESUME_DENSITY = 0.30
+_SEARCH_FRAC = 0.12       # valley + resume must complete within 12%
+_BRIDGE_MAX = 0.25        # <=25% of valley-span columns may be dense
+
+
+def _slab_cut(d: np.ndarray, width: int) -> int | None:
+    """Cut index for a foreign slab hugging the profile's left edge.
+
+    `d` is the smoothed bright-column density. Returns the first
+    content column after the slab's bezel valley, or None when the
+    edge is genuine screen content.
+    """
+    slab = 0
+    while slab < width and d[slab] >= _SLAB_DENSITY:
+        slab += 1
+    if slab < _SLAB_MIN_FRAC * width or slab > _SLAB_MAX_FRAC * width:
+        return None
+    horizon = min(width, slab + int(_SEARCH_FRAC * width))
+    if horizon - slab < 4:
+        return None
+    m = slab + int(np.argmin(d[slab:horizon]))
+    if d[m] > _VALLEY_DENSITY:
+        return None
+    cut = next((i for i in range(m, width) if d[i] >= _RESUME_DENSITY),
+               None)
+    if cut is None or cut - slab > int(_SEARCH_FRAC * width):
+        return None
+    bridge = d[slab:cut]
+    if len(bridge) and float(np.mean(bridge >= _RESUME_DENSITY)) \
+            > _BRIDGE_MAX:
+        return None  # glyph columns bridge slab to content: it IS the
+        # screen (e.g. a washed-out panel edge), not a foreign surface
+    return cut
+
+
+def _strip_edge_slabs(mask: np.ndarray) -> np.ndarray:
+    """Zero mask columns belonging to foreign edge slabs (see above)."""
+    h, w = mask.shape
+    if h == 0 or w == 0:
+        return mask
+    d = np.count_nonzero(mask, axis=0) / float(h)
+    d = _smooth(d, max(5, int(0.012 * w)))
+    cut_l = _slab_cut(d, w)
+    cut_r = _slab_cut(d[::-1].copy(), w)
+    if cut_l is None and cut_r is None:
+        return mask
+    out = mask.copy()
+    if cut_l is not None:
+        out[:, :cut_l] = 0
+    if cut_r is not None:
+        out[:, w - cut_r:] = 0
+    return out
+
+
 def _plausible(quad: np.ndarray, frame_w: int, frame_h: int) -> bool:
     area = cv2.contourArea(quad.reshape(-1, 1, 2))
     if area < 0.15 * frame_w * frame_h:
@@ -157,7 +238,7 @@ def _plausible(quad: np.ndarray, frame_w: int, frame_h: int) -> bool:
 def detect_screen_quad(image: np.ndarray) -> np.ndarray | None:
     """Return the content reference quad (tl, tr, br, bl) or None."""
     frame_h, frame_w = image.shape[:2]
-    mask = content_mask(image)
+    mask = _strip_edge_slabs(content_mask(image))
     quad = _content_quad(mask)
     if quad is None or not _plausible(quad, frame_w, frame_h):
         # The plain hull failed — on photographs of the real page the
@@ -270,3 +351,43 @@ def prepare_screen(image: np.ndarray, engine: "TesseractEngine"
     warped, detected = warp_screen(image, quad)
     warped, deg, method = normalize_orientation(warped, engine)
     return warped, detected, deg, method
+
+
+def detect_digit_bands(warped: np.ndarray) -> list[tuple[float, float]] | None:
+    """Locate the three digit bands of the OCR-mode tile grid.
+
+    The bedside page does not always render at the geometry the fixed
+    ROI fractions were measured on (a different viewport height —
+    fullscreen vs windowed, a header/banner row present or absent —
+    shifts the tile rows, increasingly toward the bottom). The digits
+    themselves are the ground truth: they are large, saturated glyphs,
+    so a saturation-gated row profile separates the three digit bands
+    cleanly from the thin label rows above them, the banner rows at
+    the top, and the footer. Returns the bands as (y0, y1) height
+    fractions sorted top-to-bottom, or None when exactly three
+    plausible bands are not found (the caller then keeps the fixed
+    ROIs — detection failure must never move a reading).
+    """
+    h, w = warped.shape[:2]
+    if h == 0 or w == 0:
+        return None
+    hsv = cv2.cvtColor(warped, cv2.COLOR_BGR2HSV)
+    glyph = (hsv[:, :, 1] > 80) & (hsv[:, :, 2] > 110)
+    x0, x1 = int(0.02 * w), int(0.98 * w)
+    prof = glyph[:, x0:x1].sum(axis=1).astype(np.float64)
+    prof = _smooth(prof, 9)
+    thr = 0.04 * w
+    lo, hi = int(0.12 * h), int(0.97 * h)
+    bands: list[tuple[float, float]] = []
+    y = 0
+    while y < h:
+        if prof[y] > thr:
+            a = y
+            while y < h and prof[y] > thr:
+                y += 1
+            b = y - 1
+            if a >= lo and b <= hi and 0.05 * h <= (b - a + 1) <= 0.22 * h:
+                bands.append((a / h, b / h))
+        else:
+            y += 1
+    return bands if len(bands) == 3 else None
